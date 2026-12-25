@@ -110,3 +110,4 @@ node --test --test-isolation=none test/*.test.mjs
 - [首版验证记录](docs/verification-v0.1.0.md)
 - [DeepSeek Android 平板版 UI 调研（复刻参考）](docs/reference-deepseek-android-ui.md)
 - [UI 重设计说明](docs/ui-redesign.md)
+- [v0.2.0-alpha.1 下一版方案（草案）](docs/plan-v0.2.0-alpha.1.md)
