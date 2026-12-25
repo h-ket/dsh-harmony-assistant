@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "DSH Harmony Assistant 网关",
+    "description": "在局域网中为 dsh-harmony-assistant 鸿蒙 App 提供窄接口：设备配对、工作区与会话浏览、图片/文字提问、流式回答和停止生成。",
+    "detail": "docs/DETAIL.md"
+  }
+}

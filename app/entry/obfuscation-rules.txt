@@ -1,0 +1,1 @@
+# dsh-harmony-assistant currently ships un-obfuscated JS/ArkTS output.

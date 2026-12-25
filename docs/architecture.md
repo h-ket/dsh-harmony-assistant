@@ -1,0 +1,72 @@
+# 架构
+
+```text
+HarmonyOS App (ArkTS / ArkUI)
+  │  HTTP/1.1 REST + NDJSON 流（局域网 http://电脑IP:17890）
+  ▼
+dsh-harmony-assistant-gateway
+  DSH Host 插件，运行在 DSH 进程内
+  ├─ 设备配对、令牌鉴权、本机管理页
+  ├─ 工作区读取、会话列表/新建、prompt/cancel
+  └─ sessionController.follow → Timeline → 移动端时间线帧
+  ▼
+DSH Runtime：模型、工具、技能、MCP、内置/插件会话、审批
+```
+
+## 电脑侧：DSH Host 插件
+
+- 包名 `dsh-harmony-assistant-gateway`，入口 `src/index.js`，声明
+  `inject = ['sessionController', 'workspaceRegistry']`。
+- 作为 DSH 本地 bundle 安装后，插件在 `ctx.effect` 内启动一个 Node HTTP 服务，
+  卸载时关闭所有流和服务器。
+- 没使用 DSH 自带的 Web 远程 API。原因是那套接口服务于浏览器客户端且暴露
+  Remote 方法全集；本插件只向外提供手机需要的窄接口，内部再调用 DSH 的会话/工作区服务。
+- 首版网关默认监听 `0.0.0.0`，供同一局域网的手机/平板访问；只想本机访问时把配置的
+  `host` 设回 `127.0.0.1`。端口、移动端工作区目录、工作区标题、状态目录都可配置。
+- 设备在 App 内断开时调用认证接口 `/v1/device/revoke` 撤销自身令牌；电脑管理页
+  也只能从回环地址打开、显示配对码并撤销任意已配对设备。
+- 状态目录默认 `~/.dsh/harmony-assistant-gateway/`，只保存配对码、设备名称、
+  令牌的 SHA-256 摘要和最后活动时间；不保存明文设备令牌。
+- 移动工作区默认 `~/DSH/mobile-chat`，启动时若不存在则创建并调用
+  `workspaceRegistry.create(path, '移动对话')` 注册到 DSH。它不是 `.dsh` 的子目录，
+  也不会与会话日志/凭据混在同一目录。
+
+## 手机侧：原生 App
+
+- 单模块 ArkTS Stage 工程 `app/entry`，bundleName 暂定
+  `com.dshharmonyassistant.app`，显示名 `DSH`。
+- 页面：首次配对页、首页（工作区选择 + 最近对话 + 输入框）、聊天页
+  （消息列表 + 流式气泡 + 输入框）、工作区/连接设置半屏弹层。
+- 业务状态集中在 `pages/Index.ets`；网络客户端在 `service/GatewayClient.ets`；
+  偏好存储 `service/LocalStore.ets`；协议/视图模型 `model/Models.ets`。
+- App 不包含任何模型 API 地址或 Key；只持有一个设备令牌与网关地址。
+
+## 协议
+
+完整的 REST + NDJSON 帧定义见 [protocol.md](protocol.md)。原则：
+
+- 用同一台 DSH 的会话与工作区，不另建会话存储；
+- 上层是适合手机渲染的归一化时间线，而非直接透传 DSH 内部事件；
+- 未知事件忽略，未知工具以通用卡片显示，保持“安装的插件不把流弄崩”；
+- 每次打开/重连流都先发送完整快照，随后发送带 `seq` 的时间线增量；
+- 首版流是 `application/x-ndjson` 长连接（每行一个 JSON 帧），不是浏览器 SSE
+  的 `data:` 包装，也不依赖 WebSocket。
+
+## 权限与安全边界
+
+| 边界 | 处理 |
+|---|---|
+| 设备配对 | 8 位配对码 + 每设备随机 256-bit token；错误次数限流；可在本机管理页撤销 |
+| 管理页 | 只有回环地址（127.0.0.1 / ::1）可以打开；不对局域网暴露配对码 |
+| 公网 | 首版无公网入口；只支持局域网或本机 |
+| 模型凭据 | 只在电脑 DSH 的凭据存储中；App、插件状态文件均不保存 |
+| 工具权限 | 仍由 DSH 的预设、沙箱和审批策略决定；移动端并未获得额外工具权限 |
+| 工作区 | DSH workspace 是归类与工作目录，不是权限沙箱；学习只读需后续预设约束 |
+| 图片 | App 选图后转 base64 经局域网发给网关，再由 DSH attachment 服务持久化 |
+
+## 已知边界
+
+- 首版移动工作区使用 DSH 默认预设/默认模型，App 不展示或修改预设；
+- 手机端审批仍是只读提示；
+- 图片历史重新打开时只显示“图片 × N”占位（本轮本地预览正常）；图片读取接口可以在后续加；
+- 网关仅使用 Node 内置模块，无第三方依赖；App 只声明 `INTERNET` 权限与相册选择器。

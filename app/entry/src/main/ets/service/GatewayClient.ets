@@ -1,0 +1,174 @@
+import { http } from '@kit.NetworkKit'
+import {
+  ApiError,
+  BootstrapResponse,
+  CancelResponse,
+  DeviceListResponse,
+  DeviceRevokeResponse,
+  HealthResponse,
+  PairResponse,
+  PromptImage,
+  PromptResponse,
+  SessionCreateResponse
+} from '../model/Models'
+
+interface ErrorEnvelopeLike {
+  ok?: boolean
+  error?: ApiError
+}
+
+interface PairRequest {
+  code: string
+  deviceName: string
+  platform: string
+}
+
+interface CreateSessionRequest {
+  workspaceId: string
+}
+
+interface SendPromptRequest {
+  requestId: string
+  text: string
+  images: PromptImage[]
+  clientTimeZone: string
+}
+
+interface RevokeDeviceRequest {
+  id: string
+}
+
+export function normalizeBaseUrl(input: string): string {
+  let value: string = input.trim()
+  if (value.length === 0) {
+    return ''
+  }
+  if (!value.startsWith('http://') && !value.startsWith('https://')) {
+    value = 'http://' + value
+  }
+  while (value.endsWith('/')) {
+    value = value.substring(0, value.length - 1)
+  }
+  return value
+}
+
+export class GatewayClient {
+  private readonly baseUrl: string
+  private readonly token: string
+
+  constructor(baseUrl: string, token: string) {
+    this.baseUrl = normalizeBaseUrl(baseUrl)
+    this.token = token
+  }
+
+  authHeader(): Record<string, string> {
+    let header: Record<string, string> = {
+      'Content-Type': 'application/json'
+    }
+    if (this.token.length > 0) {
+      header['Authorization'] = 'Bearer ' + this.token
+    }
+    return header
+  }
+
+  streamUrl(sessionId: string): string {
+    return this.baseUrl + '/v1/sessions/' + encodeURIComponent(sessionId) + '/stream'
+  }
+
+  private async request(path: string, method: http.RequestMethod, body: string): Promise<string> {
+    const req: http.HttpRequest = http.createHttp()
+    try {
+      const options: http.HttpRequestOptions = {
+        method: method,
+        header: this.authHeader(),
+        extraData: body,
+        connectTimeout: 8000,
+        readTimeout: 60000,
+        expectDataType: http.HttpDataType.STRING
+      }
+      const resp: http.HttpResponse = await req.request(this.baseUrl + path, options)
+      const code: number = resp.responseCode as number
+      let text: string = typeof resp.result === 'string' ? resp.result as string : JSON.stringify(resp.result)
+      if (code < 200 || code >= 300) {
+        let message: string = '请求失败（HTTP ' + code + '）'
+        try {
+          const parsed: ErrorEnvelopeLike = JSON.parse(text) as ErrorEnvelopeLike
+          if (parsed.error && parsed.error.message) {
+            message = parsed.error.message
+          }
+        } catch (e) {
+          // Keep the HTTP status fallback.
+        }
+        throw new Error(message)
+      }
+      return text
+    } finally {
+      req.destroy()
+    }
+  }
+
+  async health(): Promise<HealthResponse> {
+    const text: string = await this.request('/v1/health', http.RequestMethod.GET, '')
+    return JSON.parse(text) as HealthResponse
+  }
+
+  async pair(code: string, deviceName: string): Promise<PairResponse> {
+    const body: PairRequest = {
+      code: code,
+      deviceName: deviceName,
+      platform: 'HarmonyOS'
+    }
+    const text: string = await this.request('/v1/pair', http.RequestMethod.POST, JSON.stringify(body))
+    return JSON.parse(text) as PairResponse
+  }
+
+  async bootstrap(): Promise<BootstrapResponse> {
+    const text: string = await this.request('/v1/bootstrap', http.RequestMethod.GET, '')
+    return JSON.parse(text) as BootstrapResponse
+  }
+
+  async createSession(workspaceId: string): Promise<SessionCreateResponse> {
+    const body: CreateSessionRequest = { workspaceId: workspaceId }
+    const text: string = await this.request('/v1/sessions', http.RequestMethod.POST, JSON.stringify(body))
+    return JSON.parse(text) as SessionCreateResponse
+  }
+
+  async sendPrompt(sessionId: string, requestId: string, textValue: string, images: PromptImage[]): Promise<PromptResponse> {
+    const body: SendPromptRequest = {
+      requestId: requestId,
+      text: textValue,
+      images: images,
+      clientTimeZone: 'Asia/Shanghai'
+    }
+    const text: string = await this.request(
+      '/v1/sessions/' + encodeURIComponent(sessionId) + '/prompts',
+      http.RequestMethod.POST,
+      JSON.stringify(body)
+    )
+    return JSON.parse(text) as PromptResponse
+  }
+
+  async cancel(sessionId: string): Promise<CancelResponse> {
+    const text: string = await this.request(
+      '/v1/sessions/' + encodeURIComponent(sessionId) + '/cancel',
+      http.RequestMethod.POST,
+      '{}'
+    )
+    return JSON.parse(text) as CancelResponse
+  }
+
+  async revokeDevice(): Promise<void> {
+    await this.request('/v1/device/revoke', http.RequestMethod.POST, '{}')
+  }
+
+  async listDevices(): Promise<DeviceListResponse> {
+    const text: string = await this.request('/v1/devices', http.RequestMethod.GET, '')
+    return JSON.parse(text) as DeviceListResponse
+  }
+
+  async revokeDeviceById(id: string): Promise<DeviceRevokeResponse> {
+    const body: RevokeDeviceRequest = { id: id }
+    const text: string = await this.request('/v1/devices/revoke', http.RequestMethod.POST, JSON.stringify(body))
+    return JSON.parse(text) as DeviceRevokeResponse
+  }
+}

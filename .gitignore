@@ -1,0 +1,35 @@
+# Node / gateway
+node_modules/
+gateway/*.log
+gateway/.state/
+
+# HarmonyOS / hvigor / DevEco
+app/.hvigor/
+app/.idea/
+app/oh_modules/
+app/build/
+app/entry/build/
+app/entry/oh_modules/
+app/entry/.preview/
+app/local.properties
+app/.build-probe.log
+app/**/.preview/
+# DevEco auto-signing writes encrypted credentials and local cert paths here.
+app/build-profile.json5
+
+# Local caches and logs
+.cache/
+.scratch/
+*.log
+*.tmp
+
+# Signing / credentials (never commit)
+*.p12
+*.p7b
+*.cer
+*.csr
+*.jks
+*.keystore
+.env
+.env.*
+!.env.example

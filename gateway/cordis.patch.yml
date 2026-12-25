@@ -1,0 +1,7 @@
+- insert:
+    - id: harmony-assistant-gateway
+      name: dsh-harmony-assistant-gateway
+      config:
+        host: 0.0.0.0
+        port: 17890
+        mobileWorkspaceTitle: 移动对话

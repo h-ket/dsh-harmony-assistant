@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "DSH Harmony Assistant gateway",
+    "description": "A narrow LAN gateway for the dsh-harmony-assistant HarmonyOS app: device pairing, workspace and session browsing, image/text prompts, streamed replies, and cancellation.",
+    "detail": "docs/DETAIL.md"
+  }
+}
