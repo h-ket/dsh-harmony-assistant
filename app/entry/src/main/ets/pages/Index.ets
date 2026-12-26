@@ -11,6 +11,10 @@ import {
   DeviceInfo,
   PairResponse,
   PendingImage,
+  PreferenceEntry,
+  PreferenceUpdateRequest,
+  PreferencesResponse,
+  PreferencesSettings,
   PromptImage,
   SessionCreateResponse,
   SessionInfo,
@@ -29,6 +33,12 @@ import {
   isPaletteDark,
   resolvePalette
 } from '../ui/DesignSystem'
+import {
+  canonicalLocale,
+  isSupportedLocale,
+  localeName,
+  translateExtra
+} from '../ui/I18n'
 
 @Entry
 @Component
@@ -66,9 +76,14 @@ struct Index {
   @State showAppearanceMenu: boolean = false
   @State languageMode: string = 'system'
   @State appearanceMode: string = 'system'
+  @State languageShared: boolean = false
+  @State appearanceShared: boolean = false
+  @State preferencesAvailable: boolean = false
+  @State preferencesError: string = ''
+  @State preferencesSaving: boolean = false
   @State fontLevel: number = FONT_DEFAULT_LEVEL
   @State followSystem: boolean = true
-  @State systemLanguage: string = 'zh-Hans'
+  @State systemLanguage: string = 'en'
   @State systemDark: boolean = false
   @State searchQuery: string = ''
   @State isWide: boolean = false
@@ -92,6 +107,10 @@ struct Index {
   private localRequestImages: Map<string, PendingImage[]> = new Map<string, PendingImage[]>()
   private streamDecoder: util.TextDecoder = util.TextDecoder.create('utf-8')
   private scroller: Scroller = new Scroller()
+  private languageRevision: number = 0
+  private appearanceRevision: number = 0
+  private legacyLanguage: string = 'system'
+  private legacyAppearance: string = 'system'
 
   aboutToAppear(): void {
     this.refreshSystemPreferences()
@@ -100,6 +119,9 @@ struct Index {
 
   onPageShow(): void {
     this.refreshSystemPreferences()
+    if (this.client !== null && this.hasToken && !this.booting) {
+      this.refreshPreferences()
+    }
   }
 
   aboutToDisappear(): void {
@@ -109,7 +131,8 @@ struct Index {
   private refreshSystemPreferences(): void {
     try {
       const language: string = i18n.System.getSystemLanguage().toLowerCase()
-      this.systemLanguage = language.indexOf('zh') === 0 ? 'zh-Hans' : 'en'
+      const canonical: string = canonicalLocale(language)
+      this.systemLanguage = canonical.length > 0 ? canonical : 'en'
     } catch (e) {
     }
     try {
@@ -123,27 +146,43 @@ struct Index {
     if (this.languageMode === 'system') {
       return this.systemLanguage
     }
-    return this.languageMode === 'en' ? 'en' : 'zh-Hans'
+    return isSupportedLocale(this.languageMode) ? canonicalLocale(this.languageMode) : 'en'
   }
 
   private t(zh: string, en: string): string {
-    return this.resolvedLanguage() === 'en' ? en : zh
+    const language: string = this.resolvedLanguage()
+    if (language === 'zh') {
+      return zh
+    }
+    if (language === 'en') {
+      return en
+    }
+    return translateExtra(language, en)
   }
 
   private localizedNotice(text: string): string {
-    if (this.resolvedLanguage() !== 'en') {
+    const language: string = this.resolvedLanguage()
+    if (language === 'zh') {
       return text
     }
     if (text.startsWith('本轮已结束（') && text.endsWith('）')) {
-      return 'Run ended (' + text.substring(6, text.length - 1) + ')'
+      return this.noticeTemplate('Run ended ({value})').replace('{value}', text.substring(6, text.length - 1))
     }
     if (text.startsWith('等待电脑端确认：')) {
-      return 'Waiting for approval on your computer: ' + text.substring(8)
+      return this.noticeTemplate('Waiting for approval on your computer: {value}').replace('{value}', text.substring(8))
     }
     if (text.startsWith('电脑端已处理审批：')) {
-      return 'Approval handled on your computer: ' + text.substring(9)
+      return this.noticeTemplate('Approval handled on your computer: {value}').replace('{value}', text.substring(9))
     }
     return text
+  }
+
+  private noticeTemplate(english: string): string {
+    const language: string = this.resolvedLanguage()
+    if (language === 'en') {
+      return english
+    }
+    return translateExtra(language, english)
   }
 
   private pal(): Palette {
@@ -184,20 +223,195 @@ struct Index {
     }
   }
 
+  private applyLanguageEntry(entry: PreferenceEntry | undefined): void {
+    if (entry === undefined || entry.available !== true) {
+      this.languageShared = false
+      return
+    }
+    this.languageShared = true
+    this.languageRevision = entry.revision !== undefined ? entry.revision : 0
+    const value: string | null = entry.value !== undefined ? entry.value : null
+    this.languageMode = value !== null && value.length > 0 ? value : 'system'
+  }
+
+  private applyAppearanceEntry(entry: PreferenceEntry | undefined): void {
+    if (entry === undefined || entry.available !== true) {
+      this.appearanceShared = false
+      return
+    }
+    this.appearanceShared = true
+    this.appearanceRevision = entry.revision !== undefined ? entry.revision : 0
+    const value: string | null = entry.value !== undefined ? entry.value : null
+    if (value === 'light' || value === 'dark' || value === 'system') {
+      this.appearanceMode = value
+    } else {
+      this.appearanceMode = 'system'
+    }
+  }
+
+  private applyPreferencesSnapshot(settings: PreferencesSettings | undefined): void {
+    if (settings === undefined) {
+      this.languageShared = false
+      this.appearanceShared = false
+      this.preferencesAvailable = false
+      return
+    }
+    this.applyLanguageEntry(settings.language)
+    this.applyAppearanceEntry(settings.appearance)
+    this.preferencesAvailable = this.languageShared || this.appearanceShared
+    this.refreshSystemPreferences()
+    this.applyWindowAppearance()
+  }
+
+  private async refreshPreferences(): Promise<void> {
+    const client: GatewayClient | null = this.client
+    if (client === null || this.preferencesSaving) {
+      return
+    }
+    this.preferencesSaving = true
+    try {
+      const response: PreferencesResponse = await client.getPreferences()
+      const settings: PreferencesSettings | undefined =
+        await this.migrateLegacyPreferences(client, response.settings)
+      this.applyPreferencesSnapshot(settings)
+      this.preferencesError = ''
+    } catch (e) {
+      this.preferencesError = this.t('无法读取 DSH 共享设置：', 'Could not load shared DSH settings: ') +
+        (e as Error).message
+    } finally {
+      this.preferencesSaving = false
+    }
+  }
+
+  private async migrateLegacyPreferences(client: GatewayClient,
+    current: PreferencesSettings | undefined): Promise<PreferencesSettings | undefined> {
+    if (current === undefined) {
+      return undefined
+    }
+    let settings: PreferencesSettings = current
+    const languageEntry: PreferenceEntry | undefined = settings.language
+    const languageMigrated: boolean =
+      (await this.store.getString('languagePreferenceMigrated', '0')) === '1'
+    if (!languageMigrated && languageEntry !== undefined && languageEntry.available === true) {
+      if (languageEntry.hasUserValue !== true && this.legacyLanguage !== 'system' &&
+        isSupportedLocale(this.legacyLanguage)) {
+        const request: PreferenceUpdateRequest = {
+          language: canonicalLocale(this.legacyLanguage),
+          expectedRevision: {
+            language: languageEntry.revision !== undefined ? languageEntry.revision : 0
+          }
+        }
+        const result: PreferencesResponse = await client.updatePreferences(request)
+        if (result.settings !== undefined) {
+          settings = result.settings
+        }
+      }
+      await this.store.setString('languagePreferenceMigrated', '1')
+      await this.store.deleteKey('languageMode')
+      this.legacyLanguage = 'system'
+    }
+
+    const appearanceEntry: PreferenceEntry | undefined = settings.appearance
+    const appearanceMigrated: boolean =
+      (await this.store.getString('appearancePreferenceMigrated', '0')) === '1'
+    if (!appearanceMigrated && appearanceEntry !== undefined && appearanceEntry.available === true) {
+      if (appearanceEntry.hasUserValue !== true && this.legacyAppearance !== 'system') {
+        const request: PreferenceUpdateRequest = {
+          appearance: this.legacyAppearance,
+          expectedRevision: {
+            appearance: appearanceEntry.revision !== undefined ? appearanceEntry.revision : 0
+          }
+        }
+        const result: PreferencesResponse = await client.updatePreferences(request)
+        if (result.settings !== undefined) {
+          settings = result.settings
+        }
+      }
+      await this.store.setString('appearancePreferenceMigrated', '1')
+      await this.store.deleteKey('appearanceMode')
+      this.legacyAppearance = 'system'
+    }
+    return settings
+  }
+
   private async selectLanguage(mode: string): Promise<void> {
-    this.languageMode = mode
-    this.showLanguagePicker = false
-    await this.savePreference('languageMode', mode)
+    if (this.preferencesSaving) {
+      return
+    }
+    if (!this.languageShared) {
+      this.languageMode = mode
+      this.showLanguagePicker = false
+      await this.savePreference('languageMode', mode)
+      return
+    }
+    if (mode === this.languageMode) {
+      this.showLanguagePicker = false
+      return
+    }
+    const client: GatewayClient | null = this.client
+    if (client === null) {
+      return
+    }
+    this.preferencesSaving = true
+    try {
+      const request: PreferenceUpdateRequest = {
+        language: mode === 'system' ? null : mode,
+        expectedRevision: { language: this.languageRevision }
+      }
+      const response: PreferencesResponse = await client.updatePreferences(request)
+      this.applyLanguageEntry(response.settings !== undefined ? response.settings.language : undefined)
+      this.preferencesError = ''
+      this.showLanguagePicker = false
+    } catch (e) {
+      this.preferencesError = this.t('无法保存 DSH 设置：', 'Could not save DSH settings: ') +
+        (e as Error).message
+    } finally {
+      this.preferencesSaving = false
+    }
   }
 
   private async selectAppearance(mode: string): Promise<void> {
-    if (mode === 'system') {
-      this.refreshSystemPreferences()
+    if (this.preferencesSaving) {
+      return
     }
-    this.appearanceMode = mode
-    this.showAppearanceMenu = false
-    await this.savePreference('appearanceMode', mode)
-    this.applyWindowAppearance()
+    if (!this.appearanceShared) {
+      if (mode === 'system') {
+        this.refreshSystemPreferences()
+      }
+      this.appearanceMode = mode
+      this.showAppearanceMenu = false
+      await this.savePreference('appearanceMode', mode)
+      this.applyWindowAppearance()
+      return
+    }
+    if (mode === this.appearanceMode) {
+      this.showAppearanceMenu = false
+      return
+    }
+    const client: GatewayClient | null = this.client
+    if (client === null) {
+      return
+    }
+    this.preferencesSaving = true
+    try {
+      const request: PreferenceUpdateRequest = {
+        appearance: mode,
+        expectedRevision: { appearance: this.appearanceRevision }
+      }
+      const response: PreferencesResponse = await client.updatePreferences(request)
+      this.applyAppearanceEntry(response.settings !== undefined ? response.settings.appearance : undefined)
+      this.refreshSystemPreferences()
+      this.preferencesError = ''
+      this.showAppearanceMenu = false
+      this.applyWindowAppearance()
+    } catch (e) {
+      this.preferencesError = this.t('无法保存 DSH 设置：', 'Could not save DSH settings: ') +
+        (e as Error).message
+      this.showAppearanceMenu = false
+      promptAction.showToast({ message: this.preferencesError, duration: 2200 })
+    } finally {
+      this.preferencesSaving = false
+    }
   }
 
   private async updateFollowSystem(enabled: boolean): Promise<void> {
@@ -229,6 +443,7 @@ struct Index {
     this.showAppearanceMenu = false
     this.showLanguagePicker = false
     this.refreshDevices()
+    this.refreshPreferences()
   }
 
   private closeSettings(): void {
@@ -301,12 +516,17 @@ struct Index {
       const savedToken: string = await this.store.getString('token', '')
       const savedName: string = await this.store.getString('deviceName', '')
       const savedLanguage: string = await this.store.getString('languageMode', 'system')
-      if (savedLanguage === 'system' || savedLanguage === 'zh-Hans' || savedLanguage === 'en') {
-        this.languageMode = savedLanguage
+      if (savedLanguage === 'system') {
+        this.languageMode = 'system'
+        this.legacyLanguage = 'system'
+      } else if (isSupportedLocale(savedLanguage)) {
+        this.languageMode = canonicalLocale(savedLanguage)
+        this.legacyLanguage = this.languageMode
       }
       const savedAppearance: string = await this.store.getString('appearanceMode', 'system')
       if (savedAppearance === 'system' || savedAppearance === 'light' || savedAppearance === 'dark') {
         this.appearanceMode = savedAppearance
+        this.legacyAppearance = savedAppearance
       }
       this.followSystem = (await this.store.getString('followSystem', '1')) !== '0'
       const savedFontLevel: number = parseInt(await this.store.getString('fontLevel', '3'))
@@ -319,6 +539,7 @@ struct Index {
         this.client = new GatewayClient(savedUrl, savedToken)
         this.hasToken = true
         await this.refreshBootstrap(true)
+        await this.refreshPreferences()
       }
     } catch (e) {
       this.setupError = (e as Error).message
@@ -372,6 +593,9 @@ struct Index {
     } finally {
       this.refreshing = false
     }
+    if (this.online && !fromStartup) {
+      await this.refreshPreferences()
+    }
   }
 
   private async pairAndConnect(): Promise<void> {
@@ -405,6 +629,7 @@ struct Index {
       this.hasToken = true
       this.pairCode = ''
       await this.refreshBootstrap(true)
+      await this.refreshPreferences()
       promptAction.showToast({ message: this.t('已连接电脑上的 DSH', 'Connected to DSH on your computer'), duration: 1800 })
     } catch (e) {
       this.setupError = this.t('连接失败：', 'Connection failed: ') + (e as Error).message
@@ -442,6 +667,10 @@ struct Index {
     this.devices = []
     this.currentDeviceId = ''
     this.devicesError = ''
+    this.languageShared = false
+    this.appearanceShared = false
+    this.preferencesAvailable = false
+    this.preferencesError = ''
     await this.store.clearAuth()
     if (showToast) {
       promptAction.showToast({
@@ -486,10 +715,14 @@ struct Index {
       return Math.floor(diff / 3600000) + this.t(' 小时前', ' hr ago')
     }
     const date: Date = new Date(timestamp)
-    if (this.resolvedLanguage() === 'en') {
+    const language: string = this.resolvedLanguage()
+    if (language === 'zh' || language === 'ja') {
+      return (date.getMonth() + 1) + '月' + date.getDate() + '日'
+    }
+    if (language === 'en') {
       return (date.getMonth() + 1) + '/' + date.getDate()
     }
-    return (date.getMonth() + 1) + '月' + date.getDate() + '日'
+    return (date.getMonth() + 1) + '/' + date.getDate()
   }
 
   private updateSessionMeta(sessionId: string, title: string, running: boolean, updatedAt: number): void {
@@ -625,7 +858,8 @@ struct Index {
         if (this.streamGeneration === generation) {
           if (code === 401) {
             this.online = false
-            this.errorBanner = '设备配对已失效，请在设置中断开并重新配对'
+            this.errorBanner = this.t('设备配对已失效，请在设置中断开并重新配对',
+              'This device pairing expired. Disconnect and pair again in Settings.')
           } else if (code !== 200) {
             this.scheduleReconnect(sessionId, generation)
           }
@@ -646,7 +880,8 @@ struct Index {
       return
     }
     if (this.online) {
-      this.errorBanner = '连接短暂中断，正在重新连接电脑…'
+      this.errorBanner = this.t('连接短暂中断，正在重新连接电脑…',
+        'Connection interrupted; reconnecting to your computer…')
     }
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = -1
@@ -734,7 +969,8 @@ struct Index {
       this.activeSessionTitle = frame.title
       this.updateSessionMeta(this.activeSessionId, frame.title, this.running, Date.now())
     } else if (frame.type === 'error') {
-      this.errorBanner = '电脑端返回错误：' + (frame.message ? frame.message : '会话流中断')
+      this.errorBanner = this.t('电脑端返回错误：', 'The computer returned an error: ') +
+        (frame.message ? frame.message : this.t('会话流中断', 'The session stream was interrupted'))
     }
   }
 
@@ -852,7 +1088,7 @@ struct Index {
         }
         const created: SessionCreateResponse = await client.createSession(workspaceId)
         if (!created.session) {
-          throw new Error('电脑没有返回新会话')
+          throw new Error(this.t('电脑没有返回新会话', 'The computer did not return the new session'))
         }
         this.activeSessionId = created.session.id
         this.activeWorkspaceId = created.session.workspaceId
@@ -861,7 +1097,7 @@ struct Index {
         this.startStream(this.activeSessionId)
       }
     } catch (e) {
-      this.errorBanner = '无法创建对话：' + (e as Error).message
+      this.errorBanner = this.t('无法创建对话：', 'Could not create the conversation: ') + (e as Error).message
       this.loading = false
       return
     }
@@ -906,7 +1142,7 @@ struct Index {
       await client.sendPrompt(this.activeSessionId, requestId, text, payloadImages)
     } catch (e) {
       this.running = false
-      this.errorBanner = '发送失败：' + (e as Error).message
+      this.errorBanner = this.t('发送失败：', 'Send failed: ') + (e as Error).message
       let restored: ChatViewItem[] = []
       for (let i: number = 0; i < this.messages.length; i++) {
         if (this.messages[i].id !== localMessage.id) {
@@ -927,7 +1163,7 @@ struct Index {
     try {
       await this.client.cancel(this.activeSessionId)
     } catch (e) {
-      this.errorBanner = '停止失败：' + (e as Error).message
+      this.errorBanner = this.t('停止失败：', 'Stop failed: ') + (e as Error).message
     }
   }
 
@@ -1194,12 +1430,16 @@ struct Index {
 
   private languageLabel(): string {
     if (this.languageMode === 'system') {
-      return this.t('跟随系统', 'System')
+      return this.t('跟随系统', 'Follow system')
     }
-    if (this.languageMode === 'en') {
-      return 'English'
+    if (isSupportedLocale(this.languageMode)) {
+      return localeName(this.languageMode)
     }
-    return '中文（简体中文）'
+    return this.languageMode
+  }
+
+  private languageUnsupported(): boolean {
+    return this.languageMode !== 'system' && !isSupportedLocale(this.languageMode)
   }
 
   private appearanceLabel(): string {
@@ -1213,23 +1453,17 @@ struct Index {
   }
 
   private languageName(mode: string): string {
-    if (mode === 'en') {
-      return 'English'
+    if (mode === 'system') {
+      return this.t('跟随系统', 'Follow system')
     }
-    if (mode === 'zh-Hans') {
-      return '中文（简体中文）'
-    }
-    return this.t('系统', 'System')
+    return localeName(mode)
   }
 
   private fontLevelLabel(): string {
     const index: number = this.followSystem ? FONT_DEFAULT_LEVEL : this.fontLevel
-    if (this.resolvedLanguage() === 'en') {
-      const en: string[] = ['Extra small', 'Small', 'Compact', 'Default', 'Large', 'Extra large', 'Largest']
-      return en[index]
-    }
     const zh: string[] = ['特小', '较小', '小', '标准', '较大', '大', '特大']
-    return zh[index]
+    const en: string[] = ['Extra small', 'Small', 'Compact', 'Default', 'Large', 'Extra large', 'Largest']
+    return this.t(zh[index], en[index])
   }
 
   build() {
@@ -2182,7 +2416,7 @@ struct Index {
         (this.online ? this.t('在线', 'Online') : this.t('离线', 'Offline'))
     }
     if (kind === 'version') {
-      return '0.1.0'
+      return '0.2.0-alpha.1'
     }
     return ''
   }
@@ -2225,7 +2459,8 @@ struct Index {
     .border({ width: { bottom: last ? 0 : 1 }, color: this.pal().borderSoft })
     .onClick(() => {
       if (kind === 'language') {
-        this.pendingLanguage = this.languageMode
+        this.pendingLanguage = this.languageMode !== 'system' && isSupportedLocale(this.languageMode)
+          ? canonicalLocale(this.languageMode) : 'system'
         this.showAppearanceMenu = false
         this.showLanguagePicker = true
       } else if (kind === 'appearance') {
@@ -2342,8 +2577,32 @@ struct Index {
       return this.t('读取中…', 'Loading…')
     }
     const count: number = this.devices.length
-    if (this.resolvedLanguage() === 'en') {
+    const language: string = this.resolvedLanguage()
+    if (language === 'en') {
       return count + (count === 1 ? ' device' : ' devices')
+    }
+    if (language === 'ja') {
+      return count + ' 台のデバイス'
+    }
+    if (language === 'es' || language === 'pt') {
+      return count + (count === 1 ? ' dispositivo' : ' dispositivos')
+    }
+    if (language === 'fr') {
+      return count + (count === 1 ? ' appareil' : ' appareils')
+    }
+    if (language === 'de') {
+      return count + (count === 1 ? ' Gerät' : ' Geräte')
+    }
+    if (language === 'ru') {
+      const lastTwo: number = count % 100
+      const last: number = count % 10
+      if (last === 1 && lastTwo !== 11) {
+        return count + ' устройство'
+      }
+      if (last >= 2 && last <= 4 && (lastTwo < 12 || lastTwo > 14)) {
+        return count + ' устройства'
+      }
+      return count + ' устройств'
     }
     return count + ' 台设备'
   }
@@ -2398,6 +2657,34 @@ struct Index {
             .width('100%')
             .backgroundColor(this.pal().card)
             .borderRadius(20)
+
+            Text(this.preferencesAvailable
+              ? this.t('语言和外观由 DSH 统一管理；字体大小仅保存在本设备。',
+                'Language and appearance are shared with DSH. Font size stays on this device.')
+              : this.t('当前 DSH 未提供共享设置；语言和外观仅保存在本设备。',
+                'This DSH does not provide shared settings; language and appearance stay on this device.'))
+              .width('100%')
+              .fontSize(this.fs(12))
+              .lineHeight(this.fs(18))
+              .fontColor(this.pal().textMuted)
+              .padding({ left: 14, right: 14, top: 8 })
+            if (this.languageUnsupported()) {
+              Text(this.t('DSH 选择的语言在鸿蒙端暂未翻译，当前界面回退 English。',
+                'The DSH language is not translated in this App yet; showing English.'))
+                .width('100%')
+                .fontSize(this.fs(12))
+                .lineHeight(this.fs(18))
+                .fontColor(this.pal().warning)
+                .padding({ left: 14, right: 14, top: 6 })
+            }
+            if (this.preferencesError.length > 0) {
+              Text(this.preferencesError)
+                .width('100%')
+                .fontSize(this.fs(12))
+                .lineHeight(this.fs(18))
+                .fontColor(this.pal().danger)
+                .padding({ left: 14, right: 14, top: 6 })
+            }
 
             Text(this.t('关于', 'About'))
               .fontSize(this.fs(12))
@@ -2696,18 +2983,46 @@ struct Index {
           .fontWeight(FontWeight.Medium)
           .fontColor(this.pal().text)
           .margin({ top: 4, bottom: 10 })
-        Column() {
-          this.LanguageOption('system')
-          this.LanguageOption('zh-Hans')
-          this.LanguageOption('en')
+        if (this.languageUnsupported()) {
+          Text(this.t('DSH 选择的语言在鸿蒙端暂未翻译，当前界面回退 English。',
+            'The DSH language is not translated in this App yet; showing English.'))
+            .width('100%')
+            .fontSize(this.fs(12))
+            .lineHeight(this.fs(18))
+            .fontColor(this.pal().warning)
+            .padding({ left: 18, right: 18, bottom: 6 })
+        }
+        Scroll() {
+          Column() {
+            this.LanguageOption('system')
+            this.LanguageOption('zh')
+            this.LanguageOption('en')
+            this.LanguageOption('ja')
+            this.LanguageOption('es')
+            this.LanguageOption('fr')
+            this.LanguageOption('de')
+            this.LanguageOption('ru')
+            this.LanguageOption('pt')
+          }
+          .width('100%')
         }
         .width('100%')
+        .constraintSize({ maxHeight: 420 })
+        .scrollBar(BarState.Off)
         .border({ width: { top: 1, bottom: 1 }, color: this.pal().borderSoft })
+        if (this.preferencesError.length > 0) {
+          Text(this.preferencesError)
+            .width('100%')
+            .fontSize(this.fs(12))
+            .lineHeight(this.fs(18))
+            .fontColor(this.pal().danger)
+            .padding({ left: 18, right: 18, top: 8 })
+        }
         Row() {
           Text(this.t('确认', 'Confirm'))
             .fontSize(this.fs(16))
             .fontWeight(FontWeight.Medium)
-            .fontColor(this.pal().accent)
+            .fontColor(this.preferencesSaving ? this.pal().textMuted : this.pal().accent)
         }
         .width('100%')
         .height(50)
@@ -2744,7 +3059,9 @@ struct Index {
     .width('100%')
     .padding({ left: 18, right: 18, top: 12, bottom: 12 })
     .onClick(() => {
-      this.pendingLanguage = mode
+      if (!this.preferencesSaving) {
+        this.pendingLanguage = mode
+      }
     })
   }
 

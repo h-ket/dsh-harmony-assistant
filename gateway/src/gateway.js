@@ -19,6 +19,13 @@ const DEFAULT_HOST = '0.0.0.0'
 const MAX_BODY_BYTES = 64 * 1024 * 1024
 const MAX_TOOL_OUTPUT = 4000
 const MAX_TOOL_ARGUMENTS = 4000
+const PREFERENCE_DEFINITIONS = [
+  { name: 'language', namespace: 'locale', field: 'preference', fallback: null },
+  { name: 'appearance', namespace: 'ui-theme', field: 'preference', fallback: 'system' },
+]
+const LANGUAGE_PREFERENCES = new Set(['zh', 'en', 'ja', 'es', 'fr', 'de', 'ru', 'pt'])
+const APPEARANCE_PREFERENCES = new Set(['system', 'light', 'dark'])
+const PREFERENCE_REQUEST_KEYS = new Set(['language', 'appearance', 'expectedRevision'])
 
 class HttpError extends Error {
   constructor(status, code, message) {
@@ -214,7 +221,9 @@ export class HarmonyGateway {
     const status = error instanceof HttpError ? error.status : 500
     const code = error instanceof HttpError ? error.code : (error?.code || 'gateway/internal')
     const message = error?.message || String(error)
-    if (status >= 500) this.log('error', 'request failed', `${code}: ${message}`)
+    if (status >= 500 && code !== 'preferences/unavailable') {
+      this.log('error', 'request failed', `${code}: ${message}`)
+    }
     this.sendJson(res, status, { ok: false, error: { code: typeof code === 'string' ? code : 'gateway/internal', message } })
   }
 
@@ -339,6 +348,15 @@ export class HarmonyGateway {
       this.log('info', `device revoked another paired device ${targetId}`)
       return this.sendJson(res, 200, { ok: true, revoked: true })
     }
+    if (parts[1] === 'preferences' && parts.length === 2) {
+      if (method === 'GET') {
+        return this.sendJson(res, 200, { ok: true, settings: this.readPreferenceSnapshot() })
+      }
+      if (method === 'PATCH') {
+        return this.handleUpdatePreferences(req, res)
+      }
+      throw new HttpError(405, 'gateway/method', '不支持的请求方法')
+    }
     if (parts[1] === 'sessions' && parts.length === 2) {
       if (method === 'GET') {
         const workspaceId = url.searchParams.get('workspaceId') || undefined
@@ -368,6 +386,158 @@ export class HarmonyGateway {
       }
     }
     throw new HttpError(404, 'gateway/not-found', '接口不存在')
+  }
+
+  settingsService() {
+    const ctx = this.ctx
+    try {
+      if (ctx && typeof ctx.get === 'function') {
+        const service = ctx.get('settings')
+        if (service && typeof service.describe === 'function') return service
+      }
+      if (ctx && ctx.settings && typeof ctx.settings.describe === 'function') return ctx.settings
+    } catch {}
+    return null
+  }
+
+  // DSH's own HTTP server is created before HMR starts a load transaction, but
+  // a plugin-owned HTTP server inherits the HMR AsyncLocalStorage context.
+  // Config writes go through HMR's serialization guard, so leave that context
+  // for the write. `executing` is the HMR service's AsyncLocalStorage instance;
+  // the pinned DSH 0.3 range exposes this runtime field.
+  runOutsideHmr(operation) {
+    let hmr = null
+    try {
+      hmr = typeof this.ctx.get === 'function' ? this.ctx.get('hmr') : this.ctx.hmr
+    } catch {}
+    if (hmr && hmr.executing && typeof hmr.executing.exit === 'function') {
+      return hmr.executing.exit(operation)
+    }
+    return operation()
+  }
+
+  readPreferenceSnapshot() {
+    const settings = this.settingsService()
+    const snapshot = {}
+    for (const definition of PREFERENCE_DEFINITIONS) {
+      const entry = { available: false, value: null, revision: 0, hasUserValue: false }
+      if (!settings) {
+        snapshot[definition.name] = entry
+        continue
+      }
+      try {
+        const descriptors = settings.describe({ redactSecrets: true })
+        const descriptor = this.findPreferenceDescriptor(descriptors, definition)
+        if (!descriptor) {
+          snapshot[definition.name] = entry
+          continue
+        }
+        const value = descriptor.value
+        const raw = value && typeof value === 'object' ? value[definition.field] : undefined
+        const user = descriptor.user
+        entry.available = true
+        entry.value = typeof raw === 'string' ? raw : definition.fallback
+        entry.revision = Number.isInteger(descriptor.revision) && descriptor.revision >= 0 ? descriptor.revision : 0
+        entry.hasUserValue = Boolean(user && typeof user === 'object' &&
+          Object.prototype.hasOwnProperty.call(user, definition.field))
+      } catch (error) {
+        this.log('error', 'could not read DSH preferences', error?.message || String(error))
+      }
+      snapshot[definition.name] = entry
+    }
+    return snapshot
+  }
+
+  findPreferenceDescriptor(descriptors, definition) {
+    if (!Array.isArray(descriptors)) return null
+    const exact = descriptors.find(item => item && item.ns === definition.namespace)
+    if (exact) return exact
+    const matches = descriptors.filter(item =>
+      item && typeof item.ns === 'string' && item.ns.endsWith(':' + definition.namespace))
+    return matches.length === 1 ? matches[0] : null
+  }
+
+  sendPreferenceConflict(res, message) {
+    return this.sendJson(res, 409, {
+      ok: false,
+      error: { code: 'preferences/conflict', message },
+      settings: this.readPreferenceSnapshot(),
+    })
+  }
+
+  async handleUpdatePreferences(req, res) {
+    const body = await this.readJson(req)
+    for (const key of Object.keys(body)) {
+      if (!PREFERENCE_REQUEST_KEYS.has(key)) {
+        throw new HttpError(400, 'preferences/unknown-field', '只能修改语言或外观')
+      }
+    }
+    const selected = PREFERENCE_DEFINITIONS.filter(definition =>
+      Object.prototype.hasOwnProperty.call(body, definition.name))
+    if (selected.length !== 1) {
+      throw new HttpError(400, 'preferences/one-field', '一次只能修改语言或外观其中一项')
+    }
+    const definition = selected[0]
+    const value = body[definition.name]
+    if (definition.name === 'language') {
+      if (value !== null && (typeof value !== 'string' || !LANGUAGE_PREFERENCES.has(value))) {
+        throw new HttpError(400, 'preferences/bad-language', '不支持的语言')
+      }
+    } else if (typeof value !== 'string' || !APPEARANCE_PREFERENCES.has(value)) {
+      throw new HttpError(400, 'preferences/bad-appearance', '不支持的外观设置')
+    }
+    let expected
+    if (Object.prototype.hasOwnProperty.call(body, 'expectedRevision')) {
+      const revision = body.expectedRevision
+      if (!revision || typeof revision !== 'object' || Array.isArray(revision)) {
+        throw new HttpError(400, 'preferences/bad-revision', 'revision 必须是对象')
+      }
+      for (const key of Object.keys(revision)) {
+        if (key !== definition.name) {
+          throw new HttpError(400, 'preferences/bad-revision', 'revision 与修改字段不匹配')
+        }
+      }
+      if (Object.prototype.hasOwnProperty.call(revision, definition.name)) {
+        const candidate = revision[definition.name]
+        if (!Number.isInteger(candidate) || candidate < 0) {
+          throw new HttpError(400, 'preferences/bad-revision', 'revision 必须是非负整数')
+        }
+        expected = candidate
+      }
+    }
+
+    const settings = this.settingsService()
+    if (!settings) {
+      throw new HttpError(503, 'preferences/unavailable', '当前 DSH 不提供共享设置')
+    }
+    let descriptor
+    try {
+      descriptor = this.findPreferenceDescriptor(settings.describe({ redactSecrets: true }), definition)
+    } catch (error) {
+      throw new HttpError(503, 'preferences/unavailable', '当前 DSH 不提供共享设置')
+    }
+    if (!descriptor) {
+      throw new HttpError(503, 'preferences/unavailable', '当前 DSH 不提供共享设置')
+    }
+    const currentRevision = Number.isInteger(descriptor.revision) ? descriptor.revision : 0
+    if (expected !== undefined && expected !== currentRevision) {
+      return this.sendPreferenceConflict(res, 'DSH 设置已变化，请刷新后重试')
+    }
+    try {
+      if (definition.name === 'language' && value === null) {
+        await this.runOutsideHmr(() =>
+          settings.mutate(descriptor.ns, [{ op: 'unset', path: [definition.field] }], expected))
+      } else {
+        await this.runOutsideHmr(() =>
+          settings.update(descriptor.ns, { [definition.field]: value }, expected))
+      }
+    } catch (error) {
+      if (error?.code === 'SETTINGS_CONFLICT') {
+        return this.sendPreferenceConflict(res, 'DSH 设置已变化，请刷新后重试')
+      }
+      throw new HttpError(400, 'preferences/rejected', error?.message || 'DSH 拒绝了设置修改')
+    }
+    return this.sendJson(res, 200, { ok: true, settings: this.readPreferenceSnapshot() })
   }
 
   requireLoopback(req) {

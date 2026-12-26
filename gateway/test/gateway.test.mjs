@@ -7,7 +7,83 @@ import { HarmonyGateway } from '../src/gateway.js'
 
 const PAIR_CODE = '12345678'
 
-async function setup() {
+function createFakeSettings(options = {}) {
+  const prefix = options.namespacePrefix === undefined ? 'include:' : options.namespacePrefix
+  const omitted = new Set(options.omitNamespaces || [])
+  const calls = { update: [], mutate: [] }
+  const entries = new Map()
+  const defaults = {
+    'locale': { base: {}, user: {}, revision: 5 },
+    'ui-theme': {
+      base: { preference: 'system', fontSize: 14, codeFontSize: 11, terminalFontSize: 13 },
+      user: {},
+      revision: 9,
+    },
+  }
+  for (const key of Object.keys(defaults)) {
+    const entry = defaults[key]
+    entries.set(key, {
+      id: key,
+      ns: prefix + key,
+      base: JSON.parse(JSON.stringify(entry.base)),
+      user: JSON.parse(JSON.stringify(entry.user)),
+      revision: entry.revision,
+    })
+  }
+  function entryFor(ns) {
+    const entry = Array.from(entries.values()).find(candidate => candidate.ns === ns)
+    if (!entry) throw new Error(`unknown settings namespace ${ns}`)
+    return entry
+  }
+  function assertRevision(entry, expected) {
+    if (expected !== undefined && expected !== entry.revision) {
+      const error = new Error('settings revision conflict')
+      error.code = 'SETTINGS_CONFLICT'
+      throw error
+    }
+  }
+  const service = {
+    describe() {
+      const result = []
+      for (const entry of entries.values()) {
+        if (omitted.has(entry.id)) continue
+        result.push({
+          ns: entry.ns,
+          autoGenerate: true,
+          schema: {},
+          value: { ...entry.base, ...entry.user },
+          revision: entry.revision,
+          base: { ...entry.base },
+          user: { ...entry.user },
+          applies: 'live',
+        })
+      }
+      // A settings service may expose many unrelated providers. The gateway must filter them out.
+      result.push({ ns: prefix + 'unrelated', value: { apiKey: 'must-not-leak' }, revision: 1 })
+      return result
+    },
+    async update(ns, patch, expected) {
+      calls.update.push({ ns, patch: { ...patch }, expected })
+      const entry = entryFor(ns)
+      assertRevision(entry, expected)
+      entry.user = { ...entry.user, ...patch }
+      entry.revision += 1
+    },
+    async mutate(ns, ops, expected) {
+      calls.mutate.push({ ns, ops: JSON.parse(JSON.stringify(ops)), expected })
+      const entry = entryFor(ns)
+      assertRevision(entry, expected)
+      for (const op of ops) {
+        if (op.op === 'set') entry.user[op.path[0]] = op.value
+        else delete entry.user[op.path[0]]
+      }
+      entry.revision += 1
+    },
+  }
+  return { service, entries, calls }
+}
+
+async function setup(options = {}) {
   const temp = await mkdtemp(path.join(os.tmpdir(), 'dsh-harmony-gateway-'))
   const mobilePath = path.join(temp, 'mobile-chat')
   const stateDir = path.join(temp, 'state')
@@ -62,10 +138,12 @@ async function setup() {
       return workspace
     },
   }
+  const fakeSettings = options.noSettings ? null : createFakeSettings(options)
   const ctx = { sessionController: controller, workspaceRegistry: registry }
+  if (fakeSettings) ctx.settings = fakeSettings.service
   const gateway = new HarmonyGateway(ctx, { host: '127.0.0.1', port: 0, stateDir, mobileWorkspacePath: mobilePath, pairingCode: PAIR_CODE })
   await gateway.start()
-  return { gateway, temp, calls, followRequests }
+  return { gateway, temp, calls, followRequests, settings: fakeSettings }
 }
 
 function url(gateway, pathname) {
@@ -216,6 +294,192 @@ test('paired devices can list and remove other devices but not themselves throug
       headers: { authorization: `Bearer ${second.token}` },
     })
     assert.equal(secondAfter.status, 401)
+  } finally {
+    await gateway.stop()
+    await rm(temp, { recursive: true, force: true })
+  }
+})
+
+async function pairHeaders(gateway, name = 'preferences-test') {
+  const paired = await (await fetch(url(gateway, '/v1/pair'), {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ code: PAIR_CODE, deviceName: name }),
+  })).json()
+  return { authorization: `Bearer ${paired.token}`, 'content-type': 'application/json' }
+}
+
+test('preferences read allowlisted DSH names and never return unrelated settings', async () => {
+  const { gateway, temp } = await setup()
+  try {
+    assert.equal((await fetch(url(gateway, '/v1/preferences'))).status, 401)
+    const headers = await pairHeaders(gateway)
+    const response = await fetch(url(gateway, '/v1/preferences'), { headers })
+    assert.equal(response.status, 200)
+    const body = await response.json()
+    assert.deepEqual(body.settings.language, {
+      available: true, value: null, revision: 5, hasUserValue: false,
+    })
+    assert.deepEqual(body.settings.appearance, {
+      available: true, value: 'system', revision: 9, hasUserValue: false,
+    })
+    const raw = JSON.stringify(body)
+    assert.ok(!raw.includes('must-not-leak'))
+    assert.ok(!raw.includes('unrelated'))
+    assert.ok(!('fontSize' in body.settings.appearance))
+  } finally {
+    await gateway.stop()
+    await rm(temp, { recursive: true, force: true })
+  }
+})
+
+test('preferences map DSH-backed language and appearance writes with revision checks', async () => {
+  const { gateway, temp, settings } = await setup()
+  try {
+    const headers = await pairHeaders(gateway)
+    const patch = async body => fetch(url(gateway, '/v1/preferences'), {
+      method: 'PATCH', headers, body: JSON.stringify(body),
+    })
+    const setLanguage = await patch({ language: 'zh', expectedRevision: { language: 5 } })
+    assert.equal(setLanguage.status, 200)
+    let body = await setLanguage.json()
+    assert.equal(body.settings.language.value, 'zh')
+    assert.equal(body.settings.language.revision, 6)
+    assert.equal(body.settings.language.hasUserValue, true)
+    assert.deepEqual(settings.calls.update.at(-1), {
+      ns: 'include:locale', patch: { preference: 'zh' }, expected: 5,
+    })
+
+    const clearLanguage = await patch({ language: null, expectedRevision: { language: 6 } })
+    assert.equal(clearLanguage.status, 200)
+    body = await clearLanguage.json()
+    assert.equal(body.settings.language.value, null)
+    assert.equal(body.settings.language.revision, 7)
+    assert.equal(body.settings.language.hasUserValue, false)
+    assert.deepEqual(settings.calls.mutate.at(-1), {
+      ns: 'include:locale', ops: [{ op: 'unset', path: ['preference'] }], expected: 6,
+    })
+
+    const setAppearance = await patch({ appearance: 'dark', expectedRevision: { appearance: 9 } })
+    assert.equal(setAppearance.status, 200)
+    body = await setAppearance.json()
+    assert.equal(body.settings.appearance.value, 'dark')
+    assert.equal(body.settings.appearance.revision, 10)
+    assert.equal(body.settings.language.value, null)
+    assert.deepEqual(settings.calls.update.at(-1), {
+      ns: 'include:ui-theme', patch: { preference: 'dark' }, expected: 9,
+    })
+
+    const conflict = await patch({ appearance: 'light', expectedRevision: { appearance: 9 } })
+    assert.equal(conflict.status, 409)
+    body = await conflict.json()
+    assert.equal(body.error.code, 'preferences/conflict')
+    assert.equal(body.settings.appearance.value, 'dark')
+    assert.equal(body.settings.appearance.revision, 10)
+    assert.equal(settings.calls.update.length, 2)
+  } finally {
+    await gateway.stop()
+    await rm(temp, { recursive: true, force: true })
+  }
+})
+
+test('preferences reject malformed, multi-field and unsupported updates', async () => {
+  const { gateway, temp, settings } = await setup()
+  try {
+    const headers = await pairHeaders(gateway)
+    const patch = async body => fetch(url(gateway, '/v1/preferences'), {
+      method: 'PATCH', headers, body: JSON.stringify(body),
+    })
+    for (const body of [
+      {},
+      { language: 'zh', appearance: 'dark' },
+      { language: 'zh', token: 'x' },
+      { language: 'it' },
+      { appearance: 'auto' },
+      { language: 'en', expectedRevision: 5 },
+      { language: 'en', expectedRevision: { appearance: 9 } },
+      { language: 'en', expectedRevision: { language: -1 } },
+    ]) {
+      assert.equal((await patch(body)).status, 400, JSON.stringify(body))
+    }
+    assert.equal(settings.calls.update.length, 0)
+    assert.equal(settings.calls.mutate.length, 0)
+    const language = await (await fetch(url(gateway, '/v1/preferences'), { headers })).json()
+    assert.equal(language.settings.language.value, null)
+    assert.equal(language.settings.appearance.value, 'system')
+  } finally {
+    await gateway.stop()
+    await rm(temp, { recursive: true, force: true })
+  }
+})
+
+test('preferences degrade per namespace and handle an absent settings service', async () => {
+  const missing = await setup({ omitNamespaces: ['locale'] })
+  try {
+    const headers = await pairHeaders(missing.gateway)
+    const snapshot = await (await fetch(url(missing.gateway, '/v1/preferences'), { headers })).json()
+    assert.equal(snapshot.settings.language.available, false)
+    assert.equal(snapshot.settings.appearance.available, true)
+    const unavailable = await fetch(url(missing.gateway, '/v1/preferences'), {
+      method: 'PATCH', headers, body: JSON.stringify({ language: 'en' }),
+    })
+    assert.equal(unavailable.status, 503)
+    assert.equal(unavailable.ok, false)
+    const other = await fetch(url(missing.gateway, '/v1/preferences'), {
+      method: 'PATCH', headers, body: JSON.stringify({ appearance: 'light' }),
+    })
+    assert.equal(other.status, 200)
+    assert.equal((await other.json()).settings.appearance.value, 'light')
+  } finally {
+    await missing.gateway.stop()
+    await rm(missing.temp, { recursive: true, force: true })
+  }
+
+  const none = await setup({ noSettings: true })
+  try {
+    const headers = await pairHeaders(none.gateway)
+    const snapshot = await (await fetch(url(none.gateway, '/v1/preferences'), { headers })).json()
+    assert.equal(snapshot.settings.language.available, false)
+    assert.equal(snapshot.settings.appearance.available, false)
+    const write = await fetch(url(none.gateway, '/v1/preferences'), {
+      method: 'PATCH', headers, body: JSON.stringify({ appearance: 'dark' }),
+    })
+    assert.equal(write.status, 503)
+  } finally {
+    await none.gateway.stop()
+    await rm(none.temp, { recursive: true, force: true })
+  }
+})
+
+test('preferences resolve profile-local entry names without wildcard access', async () => {
+  const { gateway, temp, settings } = await setup({ namespacePrefix: '' })
+  try {
+    const headers = await pairHeaders(gateway)
+    const response = await fetch(url(gateway, '/v1/preferences'), {
+      method: 'PATCH', headers, body: JSON.stringify({ appearance: 'light' }),
+    })
+    assert.equal(response.status, 200)
+    assert.equal((await response.json()).settings.appearance.value, 'light')
+    assert.equal(settings.calls.update.at(-1).ns, 'ui-theme')
+  } finally {
+    await gateway.stop()
+    await rm(temp, { recursive: true, force: true })
+  }
+})
+
+test('preferences leave an inherited HMR transaction before writing DSH settings', async () => {
+  const { gateway, temp } = await setup()
+  try {
+    let exits = 0
+    gateway.ctx.get = name => name === 'hmr'
+      ? { executing: { exit: operation => { exits += 1; return operation() } } }
+      : undefined
+    const headers = await pairHeaders(gateway)
+    const response = await fetch(url(gateway, '/v1/preferences'), {
+      method: 'PATCH', headers, body: JSON.stringify({ language: 'en' }),
+    })
+    assert.equal(response.status, 200)
+    assert.equal(exits, 1)
   } finally {
     await gateway.stop()
     await rm(temp, { recursive: true, force: true })

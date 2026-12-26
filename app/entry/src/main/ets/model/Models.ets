@@ -69,6 +69,35 @@ export interface DeviceRevokeResponse {
   error?: ApiError
 }
 
+export interface PreferenceEntry {
+  available?: boolean
+  value?: string | null
+  revision?: number
+  hasUserValue?: boolean
+}
+
+export interface PreferencesSettings {
+  language?: PreferenceEntry
+  appearance?: PreferenceEntry
+}
+
+export interface PreferencesResponse {
+  ok?: boolean
+  settings?: PreferencesSettings
+  error?: ApiError
+}
+
+export interface PreferenceRevision {
+  language?: number
+  appearance?: number
+}
+
+export interface PreferenceUpdateRequest {
+  language?: string | null
+  appearance?: string
+  expectedRevision?: PreferenceRevision
+}
+
 export interface SessionCreateResponse {
   ok?: boolean
   session?: SessionInfo
@@ -183,7 +212,7 @@ export function toChatViewItem(item: StreamItem): ChatViewItem {
     requestId: item.requestId ? item.requestId : '',
     imageUris: uris,
     imageCount: count,
-    toolName: item.name ? item.name : '工具',
+    toolName: item.name ? item.name : '',
     toolStatus: item.status ? item.status : '',
     toolArguments: item.arguments ? item.arguments : '',
     toolOutput: item.output ? item.output : '',

@@ -7,6 +7,8 @@ import {
   DeviceRevokeResponse,
   HealthResponse,
   PairResponse,
+  PreferenceUpdateRequest,
+  PreferencesResponse,
   PromptImage,
   PromptResponse,
   SessionCreateResponse
@@ -170,5 +172,15 @@ export class GatewayClient {
     const body: RevokeDeviceRequest = { id: id }
     const text: string = await this.request('/v1/devices/revoke', http.RequestMethod.POST, JSON.stringify(body))
     return JSON.parse(text) as DeviceRevokeResponse
+  }
+
+  async getPreferences(): Promise<PreferencesResponse> {
+    const text: string = await this.request('/v1/preferences', http.RequestMethod.GET, '')
+    return JSON.parse(text) as PreferencesResponse
+  }
+
+  async updatePreferences(body: PreferenceUpdateRequest): Promise<PreferencesResponse> {
+    const text: string = await this.request('/v1/preferences', http.RequestMethod.PATCH, JSON.stringify(body))
+    return JSON.parse(text) as PreferencesResponse
   }
 }

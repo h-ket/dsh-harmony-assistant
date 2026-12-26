@@ -14,7 +14,8 @@
 
 2026-12-25 真机验证设备：HarmonyOS API 26 平板（型号与设备序列号不记录）。
 通过 `hdc install -r entry-default-signed.hap` 安装并完成了局域网配对和全流程验证；
-当前真机证据与遗留限制见 [verification-v0.1.0.md](verification-v0.1.0.md)。
+当前真机证据与遗留限制见 [verification-v0.2.0-alpha.1.md](verification-v0.2.0-alpha.1.md)；
+首版历史记录见 [verification-v0.1.0.md](verification-v0.1.0.md)。
 
 ## 网关开发
 

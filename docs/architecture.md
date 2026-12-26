@@ -25,6 +25,11 @@ DSH Runtime：模型、工具、技能、MCP、内置/插件会话、审批
   `host` 设回 `127.0.0.1`。端口、移动端工作区目录、工作区标题、状态目录都可配置。
 - 设备在 App 内断开时调用认证接口 `/v1/device/revoke` 撤销自身令牌；电脑管理页
   也只能从回环地址打开、显示配对码并撤销任意已配对设备。
+- 语言和外观通过 DSH Host `settings` 服务复用 `locale.preference` 与
+  `ui-theme.preference`；端点只暴露允许字段并带 revision 校验。DSH 客户端插件自己管理
+  这些 namespace 的真实值和版本；网关不读写 DSH 配置文件，也不透传通用设置接口。
+  网关的 HTTP 回调继承插件加载时的 HMR 异步上下文；配置写入前会退出该上下文，避免
+  DSH 的配置事务嵌套错误。
 - 状态目录默认 `~/.dsh/harmony-assistant-gateway/`，只保存配对码、设备名称、
   令牌的 SHA-256 摘要和最后活动时间；不保存明文设备令牌。
 - 移动工作区默认 `~/DSH/mobile-chat`，启动时若不存在则创建并调用
@@ -35,11 +40,15 @@ DSH Runtime：模型、工具、技能、MCP、内置/插件会话、审批
 
 - 单模块 ArkTS Stage 工程 `app/entry`，bundleName 暂定
   `com.dshharmonyassistant.app`，显示名 `DSH`。
-- 页面：首次配对页、首页（工作区选择 + 最近对话 + 输入框）、聊天页
-  （消息列表 + 流式气泡 + 输入框）、工作区/连接设置半屏弹层。
+- 页面：首次配对/连接页、宽屏侧栏 + 对话区（窄屏抽屉）、全屏设置（多设备、
+  Language / Appearance / Font size、关于）和工作区/外观弹层。
 - 业务状态集中在 `pages/Index.ets`；网络客户端在 `service/GatewayClient.ets`；
   偏好存储 `service/LocalStore.ets`；协议/视图模型 `model/Models.ets`。
 - App 不包含任何模型 API 地址或 Key；只持有一个设备令牌与网关地址。
+- Language / Appearance 是 DSH 偏好的客户端视图；App 的界面文案与视觉 token 仍是本地资源。
+  Font size / Follow system、设备令牌、服务器地址与布局状态是本机设置，不写回 DSH。
+- v0.1 的本地语言/外观只在首次成功读取 DSH 后迁移一次（DSH 已有显式值优先），随后删除；
+  旧网关或无共享 namespace 时继续本地回退。
 
 ## 协议
 
@@ -63,6 +72,7 @@ DSH Runtime：模型、工具、技能、MCP、内置/插件会话、审批
 | 工具权限 | 仍由 DSH 的预设、沙箱和审批策略决定；移动端并未获得额外工具权限 |
 | 工作区 | DSH workspace 是归类与工作目录，不是权限沙箱；学习只读需后续预设约束 |
 | 图片 | App 选图后转 base64 经局域网发给网关，再由 DSH attachment 服务持久化 |
+| 共享偏好 | App 只能读写白名单内的 `language` / `appearance`；不含其他 namespace、模型凭据或完整配置 |
 
 ## 已知边界
 

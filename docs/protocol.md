@@ -13,7 +13,7 @@
 ### `GET /v1/health`（无需令牌）
 
 ```json
-{ "ok": true, "service": "dsh-harmony-assistant-gateway", "protocol": 1, "version": "0.1.0" }
+{ "ok": true, "service": "dsh-harmony-assistant-gateway", "protocol": 1, "version": "0.2.0-alpha.1" }
 ```
 
 ### `POST /v1/pair`（无需令牌）
@@ -28,7 +28,7 @@
   "protocol": 1,
   "token": "<只返回一次的随机设备令牌>",
   "device": { "id": "...", "name": "MatePad", "createdAt": 0 },
-  "server": { "name": "DSH", "version": "0.1.0" },
+  "server": { "name": "DSH", "version": "0.2.0-alpha.1" },
   "defaultWorkspaceId": "<移动对话工作区 id>"
 }
 ```
@@ -51,7 +51,7 @@
 {
   "ok": true,
   "protocol": 1,
-  "gateway": { "version": "0.1.0", "startedAt": 0 },
+  "gateway": { "version": "0.2.0-alpha.1", "startedAt": 0 },
   "device": { "id": "...", "name": "MatePad" },
   "defaultWorkspaceId": "ws-mobile",
   "workspaces": [
@@ -110,6 +110,43 @@
 需要当前设备令牌，请求体 `{ "id": "目标设备 id" }`。用于“多设备管理”中移除其他
 设备；目标为当前设备时返回 400（当前设备应调用 `/v1/device/revoke`），目标不存在
 返回 404。移除后目标令牌立即失效。App 会在执行前显示确认弹层。
+
+### `GET /v1/preferences`
+
+读取 DSH Host 的共享语言与外观偏好，只返回两个允许字段的标量值、revision 和
+是否已有用户覆盖；不会返回其他设置、配置树或凭据。namespace 缺失时可用性为 false。
+
+```json
+{
+  "ok": true,
+  "settings": {
+    "language": { "available": true, "value": "zh", "revision": 6, "hasUserValue": true },
+    "appearance": { "available": true, "value": "dark", "revision": 4, "hasUserValue": true }
+  }
+}
+```
+
+- `language.value = null` 表示没有显式 `locale.preference`，客户端跟随自身系统语言；
+- `appearance.value` 为 `system | light | dark`；
+- `hasUserValue` 用于 v0.1 → v0.2 一次性迁移时判断 DSH 是否已被用户明确设置。
+
+### `PATCH /v1/preferences`
+
+修改一项 DSH 偏好。**每次请求只能包含 `language` 或 `appearance` 其中之一**，
+防止跨 namespace 部分写入；另一项通过下一次请求修改。
+
+```json
+{ "language": "en", "expectedRevision": { "language": 6 } }
+```
+
+- `language` 接受 `null` 或 `zh / en / ja / es / fr / de / ru / pt`；`null` 会清除显式
+  `locale.preference`，回到跟随客户端。
+- `appearance` 接受 `system / light / dark`，写入 `ui-theme.preference`。
+- 带 `expectedRevision` 时，网关先校验 revision；不匹配返回 HTTP 409 和最新快照，
+  不覆盖其他客户端刚刚完成的修改。
+- namespace 未挂载或 Host 没有 `settings` 服务时返回 HTTP 503 `preferences/unavailable`。
+- 网关只调用 DSH Host `settings` 服务的 `describe / update / mutate`，并将写入放在
+  该服务要求的 HMR 串行事务上下文之外；不直接编辑 DSH 配置或设置文件。
 
 ## 3. 会话流 `GET /v1/sessions/:id/stream`
 
@@ -178,6 +215,9 @@
 | 404 | `gateway/not-found` / `workspace/not-found` | 路由或工作区不存在 |
 | 413 | `gateway/body-too-large` | 请求体超过 64 MiB |
 | 429 | `gateway/rate-limited` | 配对失败次数过多 |
+| 400 | `preferences/bad-*` / `preferences/one-field` / `preferences/unknown-field` | 偏好请求不合法 |
+| 409 | `preferences/conflict` | DSH 偏好 revision 已变化，响应 `settings` 带最新值 |
+| 503 | `preferences/unavailable` | 当前 DSH 未提供对应共享设置 |
 | 500 | `gateway/internal` 等 | 未分类内部错误 |
 
 ## 5. 兼容性承诺

@@ -3,10 +3,10 @@
 DSH 的 HarmonyOS 原生助手。电脑上的 DeepSeek Harness 负责模型、工具、工作区和会话，
 手机与平板通过局域网里的窄网关接入，延续 C 端聊天 App 的使用方式。
 
-当前是 **v0.1.0 首版**，已在 HarmonyOS API 26 平板上完成局域网配对、共享会话、
-文字和截图图片对话、流式回答、新对话与停止生成验证。
+当前是 **v0.2.0-alpha.1**：在 v0.1.0 的局域网配对、共享会话、文字/图片对话、
+流式回答、新对话与停止生成之上，语言与外观改为沿用 DSH 的共享偏好。
 
-## 首版已经实现
+## 已经实现
 
 - **DSH Host 插件**：`gateway/` 可直接作为本地 DSH bundle 安装，复用 DSH 的
   `sessionController`、`workspaceRegistry` 和真实模型/工具运行时会话。
@@ -24,8 +24,12 @@ DSH 的 HarmonyOS 原生助手。电脑上的 DeepSeek Harness 负责模型、�
   手机会话界面。未知的插件事件不会让流崩溃。
 - **C 端风格的全新界面**：宽屏左侧会话侧栏 + 主对话区、自定义 DSH 品牌标记、
   蓝色用户气泡、无气泡助手正文、可折叠思考块、圆角输入卡片与工作区胶囊；
-  窄屏时侧栏变抽屉。设置支持**简体中文 / English / 跟随系统**、**浅色 / 深色 /
-  跟随系统**、**字体大小（7 档滑块 + 跟随系统）**，均本地持久化并即时生效。
+  窄屏时侧栏变抽屉。
+- **DSH 共享偏好（v0.2）**：Language 与 Appearance 以 DSH Host 设置为唯一来源
+  （`locale.preference`、`ui-theme.preference`），在 App 改也会更新 DSH 的偏好；
+  支持跟随系统及 DSH 内置 8 种语言：中文、English、日本語、Español、Français、
+  Deutsch、Русский、Português (Brasil)。浅色 / 深色 / 跟随系统；Font size 的 7 档
+  滑块与 Follow system 仍只保存在本机（设置页明确标注）。
 
 ## 尚未包含在首版里的内容
 
@@ -96,10 +100,11 @@ cd projects/dsh-harmony-assistant/gateway
 node --test --test-isolation=none test/*.test.mjs
 ```
 
-当前 **10 passed / 0 failed**。覆盖时间线整理、工具/标题/错误事件、配对鉴权、工作区/会话、
-文字与图片 prompt、取消、设备自助撤销、多设备列表与移除、NDJSON 流和历史快照。
+当前 **16 passed / 0 failed**。覆盖时间线整理、工具/标题/错误事件、配对鉴权、工作区/会话、
+文字与图片 prompt、取消、设备自助撤销、多设备列表与移除、DSH 语言/外观偏好读写与
+revision 冲突、HMR 上下文写入、NDJSON 流和历史快照。
 真实 DSH 集成与平板真机验证见
-[docs/verification-v0.1.0.md](docs/verification-v0.1.0.md)。
+[v0.2 验证记录](docs/verification-v0.2.0-alpha.1.md)（v0.1 记录仍保留供追溯）。
 
 ## 关键文档
 
@@ -108,6 +113,7 @@ node --test --test-isolation=none test/*.test.mjs
 - [网关协议 v1](docs/protocol.md)
 - [开发环境与命令](docs/development.md)
 - [首版验证记录](docs/verification-v0.1.0.md)
+- [v0.2.0-alpha.1 验证记录](docs/verification-v0.2.0-alpha.1.md)
 - [DeepSeek Android 平板版 UI 调研（复刻参考）](docs/reference-deepseek-android-ui.md)
 - [UI 重设计说明](docs/ui-redesign.md)
-- [v0.2.0-alpha.1 下一版方案（草案）](docs/plan-v0.2.0-alpha.1.md)
+- [v0.2.0-alpha.1 方案](docs/plan-v0.2.0-alpha.1.md)

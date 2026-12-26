@@ -33,4 +33,12 @@ export class LocalStore {
     await this.pref.delete('token')
     await this.pref.flush()
   }
+
+  async deleteKey(key: string): Promise<void> {
+    if (this.pref === null) {
+      return
+    }
+    await this.pref.delete(key)
+    await this.pref.flush()
+  }
 }

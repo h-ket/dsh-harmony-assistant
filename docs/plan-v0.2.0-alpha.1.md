@@ -1,7 +1,7 @@
-# v0.2.0-alpha.1 方案草案：沿用 DSH 的偏好设置
+# v0.2.0-alpha.1 方案与实施说明：沿用 DSH 的偏好设置
 
-状态：待确认  
-日期：2026-12-26  
+状态：已确认并实现为 alpha.1
+日期：2026-12-26
 依据：当前本机运行的 DSH 0.3.0-rc.5（`dsh-client-locale`、`dsh-client-ui-theme`、Host `settings` 服务）
 
 ## 1. 目标
@@ -31,6 +31,8 @@ DSH 的 Host `settings` 服务按 namespace 读取和修改已挂载插件的配
 
 不复用字号的原因：v0.1 的 Font size 是 7 档相对缩放 + “跟随系统”，而 DSH 的 `fontSize` 是 Web 正文的整数 px 值；二者单位和覆盖范围都不同。硬接会要求放弃“跟随系统”、改变滑块含义，或另造一层换算。字号本版继续只保存在 App 本机，设置页标明“仅本设备”。
 
+已确认补齐 DSH 内置 8 种语言的 App 文案；自定义/未识别的 locale 仍回退 English 并提示，不覆盖 DSH 偏好。
+
 ## 3. 复用边界
 
 ### 交由 DSH 统一管理
@@ -57,7 +59,7 @@ DSH 的 Host `settings` 服务按 namespace 读取和修改已挂载插件的配
 
 ### 依赖
 
-网关已注入 `sessionController`、`workspaceRegistry`，新增对 Host `settings` 服务的依赖。只调用公开的 `describe/update/mutate`，不直接改 DSH 文件。
+网关已注入 `sessionController`、`workspaceRegistry`；通过 `ctx.get('settings')` 可选读取 Host `settings` 服务，旧环境缺少它时对应偏好降级为不可用。只调用公开的 `describe/update/mutate`，不直接改 DSH 文件。
 
 ### API 草案（新增，不修改已有 v1 接口）
 
@@ -67,8 +69,8 @@ DSH 的 Host `settings` 服务按 namespace 读取和修改已挂载插件的配
 {
   "ok": true,
   "settings": {
-    "language": { "available": true, "value": null, "revision": 12 },
-    "appearance": { "available": true, "value": "system", "revision": 12 }
+    "language": { "available": true, "value": null, "revision": 12, "hasUserValue": false },
+    "appearance": { "available": true, "value": "system", "revision": 12, "hasUserValue": false }
   }
 }
 ```
@@ -76,21 +78,26 @@ DSH 的 Host `settings` 服务按 namespace 读取和修改已挂载插件的配
 - `language.value = null` 表示没有显式 `locale.preference`，即跟随客户端系统；`zh`/`en` 表示显式选择。
 - `appearance.value` 固定为 `system | light | dark`。
 - `available=false` 表示当前 DSH 没有挂载对应 namespace；不返回其配置全文，也不泄露其他 namespace。
+- `hasUserValue` 表示 DSH 是否有用户明确写入的覆盖值，只用于一次性迁移判断。
 
 `PATCH /v1/preferences`：
 
 ```json
 {
   "language": "en",
-  "appearance": "dark",
-  "expectedRevision": { "language": 12, "appearance": 12 }
+  "expectedRevision": { "language": 12 }
 }
 ```
 
-- 仅接受 `language: null | "zh" | "en"` 与 `appearance: "system" | "light" | "dark"`，至少一个字段。
+- 每次请求只能修改 `language` 或 `appearance` 其中一项，避免跨 namespace 的部分写入；
+  实现接受了此限制（原草案示例的两个字段不能同一请求提交）。
+- `language` 接受 `null` 或 DSH 内置的 8 个 locale id（`zh/en/ja/es/fr/de/ru/pt`）；
+  `appearance` 接受 `system | light | dark`。
 - `language: null` 清除 `locale.preference`（回到 DSH 的客户端语言规则）；`appearance: "system"` 写入 `ui-theme.preference`。
 - 带 `expectedRevision` 时用 DSH 的 revision 做乐观并发：冲突返回 `409` 和最新值，不覆盖电脑端刚做的修改。
-- namespace 缺失或不支持则返回明确的 `503`/`available=false`；非法值 `400`。任何失败都不改写另一项设置。
+- namespace 缺失或不支持则返回明确的 `503`/`available=false`；非法值 `400`。
+- 真实 DSH 下从插件自有 HTTP 服务写配置会继承 HMR 异步上下文并报嵌套事务错误；网关只在
+  配置写入时退出该上下文，并在真实 DSH 上验证了写入、原位更新与冲突返回。
 
 实现原则：每次写入后重新读取两个 namespace 的值和 revision 再返回，避免把旧值当新值；日志只记字段名和结果，不记 DSH 配置内容。
 
@@ -105,11 +112,12 @@ DSH 的 Host `settings` 服务按 namespace 读取和修改已挂载插件的配
 
 ### 界面语义
 
-- Language 的三个选项保持不变：跟随系统（清除偏好）、中文、English；提交时映射为 `null` / `zh` / `en`。
+- Language 显示跟随系统 + 8 种语言（中文、English、日本語、Español、Français、Deutsch、
+  Русский、Português (Brasil)）；跟随系统提交为清除偏好（`null`），其余提交对应 locale id。
 - Appearance 的三个选项保持不变，直接映射到 DSH。
 - 两个设置行标出这是 DSH 共享设置，避免误解为只影响本设备。
 - Font size 保留本机设置，并加“仅本设备”说明。
-- 若 DSH 的 `locale.preference` 是 App 尚未翻译的语言（例如 `ja`）：不覆盖 DSH 值，App 回退 English，并显示“DSH 已选择该语言，鸿蒙端暂未翻译”的只读提示；用户可主动改选中文/English/跟随系统，那会同时改变 DSH 偏好。
+- 8 种内置语言已补齐界面文案；若 DSH 的 `locale.preference` 是插件注册的其他语言：不覆盖 DSH 值，App 回退 English，并显示“该语言暂未翻译”的提示；用户可主动改选任一内置语言或跟随系统，那会同时改变 DSH 偏好。
 - 若 DSH 设了 `zh` 但 App 文案目前是 `zh-Hans`：只在映射层统一，不把 App 内部值写回 DSH。
 
 ### v0.1 → v0.2 迁移
@@ -133,9 +141,9 @@ DSH 的 Host `settings` 服务按 namespace 读取和修改已挂载插件的配
 |---|---|
 | 网关旧版无 `/v1/preferences` | App 保持 v0.1 的本地语言/外观，不迁移，提示共享设置不可用 |
 | DSH 无 locale 或 ui-theme namespace | 对应字段 marked unavailable；可用的另一项继续共享，不写入缺失 namespace |
-| 离线/请求失败 | 只读使用最后成功快照；设置页显示失败，保存按钮不生效 |
+| 离线/请求失败 | 保留最后成功的页面状态；设置页显示失败，保存失败时保持旧值并提示 |
 | revision 冲突 | 提示 DSH 设置已在别处变化，提供刷新/重试；不覆盖冲突方 |
-| DSH 语言为 App 不支持的值 | 不覆盖、不崩；回退 English + 只读提示 |
+| DSH 语言为自定义/未识别值 | 不覆盖、不崩；回退 English + 只读提示 |
 | 本地 v0.1 有显式选择、DSH 也有值 | DSH 优先，记录迁移结果，不擅自覆盖 |
 
 ## 7. 验证计划
@@ -152,7 +160,7 @@ DSH 的 Host `settings` 服务按 namespace 读取和修改已挂载插件的配
 - 在 DSH 网页改语言为 English → App 重新进入设置显示 English；App 改回中文 → DSH 网页重新加载显示中文；
 - DSH 网页改深色 → App 重新进入变为深色；App 改浅色 → DSH 变浅色；两边 `system` 各自跟随本机系统；
 - 跟随系统：清除 DSH 语言偏好后，App 用系统语言、DSH Web 用浏览器语言；
-- DSH 设为 `ja` 时 App 不崩、不覆盖、回退提示正确；
+- DSH 设为内置 `ja` 等 8 种语言时 App 显示对应文案；未知自定义 locale 回退 English 且不覆盖；
 - 断网、旧网关、revision 冲突、namespace 缺失；
 - Font size 与 Follow system 不受共享语言/外观影响；关闭重开 App 后保持；
 - v0.1 升级路径：不丢已有选择，不覆盖已有 DSH 偏好。
@@ -164,8 +172,10 @@ DSH 的 Host `settings` 服务按 namespace 读取和修改已挂载插件的配
 - 不改动现有会话/流/多设备接口；不改 DSH 本体的插件或配置。
 - 验证完成后才标为 release，没有完成上述项之前保持 alpha。
 
-## 9. 需要确认的决定
+## 9. 已确认的决定
 
-1. **共享范围**：同意语言 + 外观共用 DSH 设置，Font size 本版仍为 App 本地吗？
-2. **共享语义**：App 改语言/外观是否允许同时改变 DSH 网页端设置？本方案按“是，DSH 是单一真源”设计。
-3. **不支持的语言**：DSH 若选了日/法/德等，App 先回退 English 并提示，是否接受？还是 v0.2 必须补齐这些语言的 App 文案？
+1. 语言 + 外观共用 DSH 设置，Font size 本版仍为 App 本地。
+2. App 改语言/外观允许同时改变 DSH 网页端设置；DSH 是单一真源。
+3. 补齐 DSH 内置的 8 种语言（含日、西、法、德、俄、葡萄牙语）的 App 文案；未知自定义 locale 仍回退 English。
+
+验证结果见 [verification-v0.2.0-alpha.1.md](verification-v0.2.0-alpha.1.md)。
