@@ -311,6 +311,7 @@ export class HarmonyGateway {
     const device = this.authenticate(req)
     if (parts[1] === 'bootstrap' && method === 'GET') {
       const workspaces = this.listWorkspaces()
+      const workspaceLists = this.workspaceLists()
       return this.sendJson(res, 200, {
         ok: true,
         protocol: PROTOCOL_VERSION,
@@ -319,6 +320,8 @@ export class HarmonyGateway {
         defaultWorkspaceId: this.defaultWorkspace.id,
         workspaces,
         sessions: await this.listSessions(),
+        archivedSessionIds: workspaceLists.archivedSessionIds,
+        pinnedSessionIds: workspaceLists.pinnedSessionIds,
       })
     }
     if (parts[1] === 'workspaces' && method === 'GET') {
@@ -361,9 +364,12 @@ export class HarmonyGateway {
       if (method === 'GET') {
         const workspaceId = url.searchParams.get('workspaceId') || undefined
         const sessions = await this.listSessions()
+        const workspaceLists = this.workspaceLists()
         return this.sendJson(res, 200, {
           ok: true,
           sessions: workspaceId ? sessions.filter(session => session.workspaceId === workspaceId) : sessions,
+          archivedSessionIds: workspaceLists.archivedSessionIds,
+          pinnedSessionIds: workspaceLists.pinnedSessionIds,
         })
       }
       if (method === 'POST') {
@@ -597,7 +603,36 @@ export class HarmonyGateway {
       path: workspace.path,
       isDefault: workspace.id === this.defaultWorkspace?.id,
       sessionIds: Array.isArray(workspace.sessionIds) ? [...workspace.sessionIds] : [],
+      parentId: this.workspaceParentId(workspace, list),
     }))
+  }
+
+  workspaceParentId(workspace, list) {
+    const target = normalizePath(workspace.path)
+    if (!target) return undefined
+    let parentId
+    let parentLength = -1
+    for (const candidate of list) {
+      if (!candidate || candidate.id === workspace.id) continue
+      const base = normalizePath(candidate.path)
+      if (!base || base === target) continue
+      const prefix = base.endsWith(path.sep) ? base : base + path.sep
+      if (target.startsWith(prefix) && base.length > parentLength) {
+        parentId = candidate.id
+        parentLength = base.length
+      }
+    }
+    return parentId
+  }
+
+  workspaceLists() {
+    const registry = this.ctx.workspaceRegistry
+    const archives = registry && Array.isArray(registry.archivedSessionIds) ? registry.archivedSessionIds : []
+    const pins = registry && Array.isArray(registry.pinnedSessionIds) ? registry.pinnedSessionIds : []
+    return {
+      archivedSessionIds: archives.map(String),
+      pinnedSessionIds: pins.map(String),
+    }
   }
 
   async listSessions() {

@@ -3,8 +3,9 @@
 DSH 的 HarmonyOS 原生助手。电脑上的 DeepSeek Harness 负责模型、工具、工作区和会话，
 手机与平板通过局域网里的窄网关接入，延续 C 端聊天 App 的使用方式。
 
-当前是 **v0.2.0-alpha.1**：在 v0.1.0 的局域网配对、共享会话、文字/图片对话、
-流式回答、新对话与停止生成之上，语言与外观改为沿用 DSH 的共享偏好。
+当前是 **v0.2.0-alpha.2**：在 v0.1.0 的局域网配对、共享会话、文字/图片对话、
+流式回答、新对话与停止生成之上，语言与外观沿用 DSH 的共享偏好；对话区与列表按 DSH 的
+过程行和视图选项调整，并换用 HDSHA 鲸鱼矢量图生成的应用图标。
 
 ## 已经实现
 
@@ -16,15 +17,21 @@ DSH 的 HarmonyOS 原生助手。电脑上的 DeepSeek Harness 负责模型、�
   标记当前设备、移除其他设备（带确认），并把刷新连接、断开重配对收在同一页。
 - **共享工作区与会话**：从 DSH 动态读取工作区；默认把新会话创建在“移动对话”工作区，
   也可在手机上切换其他工作区；手机、平板、电脑共用 DSH 的同一批会话。
-- **学习对话闭环**：文字、最多 4 张系统相册图片（含截图）、流式回答、思考过程查看、
-  停止生成、重新打开历史会话。
+- **DSH 视图选项**：侧栏可按 `工作区 / 工作区树 / 单一列表` 分组，按
+  `手动 / 最近更新` 排序，按 `隐藏已归档 / 全部对话（含已归档）/ 仅已归档` 筛选。
+  置顶会话优先，手动顺序与视图选项保存在本机；已归档会话只读，恢复需在 DSH 操作。
+- **学习对话闭环**：文字、最多 4 张系统相册图片（含截图）、流式回答、停止生成、
+  重新打开历史会话；实时思考与工具进度以 DSH 式可折叠过程行显示（思考摘要、工具参数/结果、
+  进行中/已完成/失败状态）。
 - **同步与恢复**：流式连接断开后自动重连并读取 DSH 快照；首页显示电脑在线状态；
   配对令牌和服务器地址保存在 App 本地。
 - **轻量事件呈现**：最终回答、工具进度/结果、审批等待提示、会话标题变化都会进入
   手机会话界面。未知的插件事件不会让流崩溃。
 - **C 端风格的全新界面**：宽屏左侧会话侧栏 + 主对话区、自定义 DSH 品牌标记、
-  蓝色用户气泡、无气泡助手正文、可折叠思考块、圆角输入卡片与工作区胶囊；
+  蓝色用户气泡、无气泡助手正文、圆角输入卡片与工作区胶囊；
   窄屏时侧栏变抽屉。
+- **新应用图标**：采用 [HDSHA 矢量稿](docs/app-icon.md) 的透明浅蓝鲸鱼图标，替换桌面、
+  Ability 与启动窗口资源。
 - **DSH 共享偏好（v0.2）**：Language 与 Appearance 以 DSH Host 设置为唯一来源
   （`locale.preference`、`ui-theme.preference`），在 App 改也会更新 DSH 的偏好；
   支持跟随系统及 DSH 内置 8 种语言：中文、English、日本語、Español、Français、
@@ -100,11 +107,11 @@ cd projects/dsh-harmony-assistant/gateway
 node --test --test-isolation=none test/*.test.mjs
 ```
 
-当前 **16 passed / 0 failed**。覆盖时间线整理、工具/标题/错误事件、配对鉴权、工作区/会话、
+当前 **17 passed / 0 failed**。覆盖时间线整理、工具/标题/错误事件、配对鉴权、工作区/会话、
 文字与图片 prompt、取消、设备自助撤销、多设备列表与移除、DSH 语言/外观偏好读写与
-revision 冲突、HMR 上下文写入、NDJSON 流和历史快照。
+revision 冲突、HMR 上下文写入、工作区父级与归档/置顶元数据、NDJSON 流和历史快照。
 真实 DSH 集成与平板真机验证见
-[v0.2 验证记录](docs/verification-v0.2.0-alpha.1.md)（v0.1 记录仍保留供追溯）。
+[v0.2.0-alpha.2 验证记录](docs/verification-v0.2.0-alpha.2.md)（历史记录仍保留供追溯）。
 
 ## 关键文档
 
@@ -114,6 +121,9 @@ revision 冲突、HMR 上下文写入、NDJSON 流和历史快照。
 - [开发环境与命令](docs/development.md)
 - [首版验证记录](docs/verification-v0.1.0.md)
 - [v0.2.0-alpha.1 验证记录](docs/verification-v0.2.0-alpha.1.md)
+- [v0.2.0-alpha.2 验证记录](docs/verification-v0.2.0-alpha.2.md)
+- [应用图标](docs/app-icon.md)
 - [DeepSeek Android 平板版 UI 调研（复刻参考）](docs/reference-deepseek-android-ui.md)
 - [UI 重设计说明](docs/ui-redesign.md)
+- [v0.2.0-alpha.2 方案](docs/plan-v0.2.0-alpha.2.md)
 - [v0.2.0-alpha.1 方案](docs/plan-v0.2.0-alpha.1.md)

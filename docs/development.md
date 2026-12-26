@@ -12,10 +12,11 @@
 | Node 测试运行器 | Node 内置 `node:test` |
 | App 目标 | targetSdkVersion `6.1.1(24)`，compatibleSdkVersion `5.0.0(12)`，设备实测 API 26 |
 
-2026-12-25 真机验证设备：HarmonyOS API 26 平板（型号与设备序列号不记录）。
-通过 `hdc install -r entry-default-signed.hap` 安装并完成了局域网配对和全流程验证；
-当前真机证据与遗留限制见 [verification-v0.2.0-alpha.1.md](verification-v0.2.0-alpha.1.md)；
-首版历史记录见 [verification-v0.1.0.md](verification-v0.1.0.md)。
+2026-12-26 真机验证设备：HarmonyOS API 26 平板（型号与设备序列号不记录）。
+通过 `hdc install -r entry-default-signed.hap` 安装并完成了对话、共享偏好和视图选项验证；
+当前真机证据与遗留限制见 [verification-v0.2.0-alpha.2.md](verification-v0.2.0-alpha.2.md)；
+历史记录见 [v0.2.0-alpha.1](verification-v0.2.0-alpha.1.md) 与
+[v0.1.0](verification-v0.1.0.md)。
 
 ## 网关开发
 

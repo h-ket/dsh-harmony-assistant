@@ -13,7 +13,7 @@
 ### `GET /v1/health`（无需令牌）
 
 ```json
-{ "ok": true, "service": "dsh-harmony-assistant-gateway", "protocol": 1, "version": "0.2.0-alpha.1" }
+{ "ok": true, "service": "dsh-harmony-assistant-gateway", "protocol": 1, "version": "0.2.0-alpha.2" }
 ```
 
 ### `POST /v1/pair`（无需令牌）
@@ -28,7 +28,7 @@
   "protocol": 1,
   "token": "<只返回一次的随机设备令牌>",
   "device": { "id": "...", "name": "MatePad", "createdAt": 0 },
-  "server": { "name": "DSH", "version": "0.2.0-alpha.1" },
+  "server": { "name": "DSH", "version": "0.2.0-alpha.2" },
   "defaultWorkspaceId": "<移动对话工作区 id>"
 }
 ```
@@ -51,20 +51,30 @@
 {
   "ok": true,
   "protocol": 1,
-  "gateway": { "version": "0.2.0-alpha.1", "startedAt": 0 },
+  "gateway": { "version": "0.2.0-alpha.2", "startedAt": 0 },
   "device": { "id": "...", "name": "MatePad" },
   "defaultWorkspaceId": "ws-mobile",
   "workspaces": [
-    { "id": "ws-mobile", "title": "移动对话", "path": "C:\\...\\DSH\\mobile-chat", "isDefault": true, "sessionIds": ["..."] }
+    { "id": "ws-mobile", "title": "移动对话", "path": "C:\\...\\DSH\\mobile-chat", "isDefault": true, "sessionIds": ["..."] },
+    { "id": "ws-child", "title": "子目录", "path": "C:\\...\\DSH\\mobile-chat\\notes", "parentId": "ws-mobile", "sessionIds": [] }
   ],
   "sessions": [
     { "id": "session-...", "title": "标题", "workspaceId": "ws-mobile", "running": false, "updatedAt": 0 }
-  ]
+  ],
+  "archivedSessionIds": ["session-old"],
+  "pinnedSessionIds": []
 }
 ```
 
-`sessions` 是 DSH 当前可见的普通顶层会话（不含空白会话、子代理会话），按更新时间降序。
+`sessions` 是 DSH 当前可见的普通顶层会话（不含空白会话、子代理会话），包含已归档会话，
+按更新时间降序；App 根据视图筛选条件决定是否显示。`workspaces[].parentId` 仅在存在路径
+严格为其祖先的已注册工作区时出现（用于 `Workspace Tree` 分组），根工作区省略该字段。
+`archivedSessionIds` / `pinnedSessionIds` 直接来自 DSH `workspaceRegistry`，是客户端视图的
+唯一归档/置顶依据；归档会话在 App 中只读，恢复归档需在 DSH 操作。
 标题来自 DSH 的 `title` 投影；缺失时回退为“新对话”。
+
+`GET /v1/sessions` 同样返回 `sessions`、`archivedSessionIds` 和 `pinnedSessionIds`（支持
+现有 `workspaceId` 查询参数）。
 
 ### `POST /v1/sessions`
 

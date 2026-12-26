@@ -137,6 +137,8 @@ async function setup(options = {}) {
       workspace.title = title
       return workspace
     },
+    ...(options.archivedSessionIds ? { archivedSessionIds: options.archivedSessionIds } : {}),
+    ...(options.pinnedSessionIds ? { pinnedSessionIds: options.pinnedSessionIds } : {}),
   }
   const fakeSettings = options.noSettings ? null : createFakeSettings(options)
   const ctx = { sessionController: controller, workspaceRegistry: registry }
@@ -480,6 +482,37 @@ test('preferences leave an inherited HMR transaction before writing DSH settings
     })
     assert.equal(response.status, 200)
     assert.equal(exits, 1)
+  } finally {
+    await gateway.stop()
+    await rm(temp, { recursive: true, force: true })
+  }
+})
+
+test('bootstrap exposes workspace parent ids and the authoritative archived/pinned session ids', async () => {
+  const { gateway, temp } = await setup({
+    archivedSessionIds: ['session-existing'],
+    pinnedSessionIds: ['session-existing'],
+  })
+  try {
+    const headers = await pairHeaders(gateway)
+    const parent = { id: 'ws-parent', title: 'Parent', path: 'C:\\work', sessionIds: [] }
+    const child = { id: 'ws-child', title: 'Child', path: 'C:\\work\\child', sessionIds: ['session-existing'] }
+    const other = { id: 'ws-other', title: 'Other', path: 'C:\\other', sessionIds: [] }
+    gateway.ctx.workspaceRegistry.list = () => [parent, other, child]
+
+    const response = await fetch(url(gateway, '/v1/bootstrap'), { headers })
+    assert.equal(response.status, 200)
+    const bootstrap = await response.json()
+    assert.deepEqual(bootstrap.workspaces.map(workspace => workspace.id), ['ws-parent', 'ws-other', 'ws-child'])
+    assert.equal(bootstrap.workspaces.find(workspace => workspace.id === 'ws-parent').parentId, undefined)
+    assert.equal(bootstrap.workspaces.find(workspace => workspace.id === 'ws-child').parentId, 'ws-parent')
+    assert.equal(bootstrap.workspaces.find(workspace => workspace.id === 'ws-other').parentId, undefined)
+    assert.deepEqual(bootstrap.archivedSessionIds, ['session-existing'])
+    assert.deepEqual(bootstrap.pinnedSessionIds, ['session-existing'])
+
+    const sessions = await (await fetch(url(gateway, '/v1/sessions'), { headers })).json()
+    assert.deepEqual(sessions.archivedSessionIds, ['session-existing'])
+    assert.deepEqual(sessions.pinnedSessionIds, ['session-existing'])
   } finally {
     await gateway.stop()
     await rm(temp, { recursive: true, force: true })

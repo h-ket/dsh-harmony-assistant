@@ -17,6 +17,7 @@ export interface WorkspaceInfo {
   path: string
   isDefault?: boolean
   sessionIds?: string[]
+  parentId?: string
 }
 
 export interface SessionInfo {
@@ -53,7 +54,22 @@ export interface BootstrapResponse {
   device?: DeviceInfo
   workspaces?: WorkspaceInfo[]
   sessions?: SessionInfo[]
+  archivedSessionIds?: string[]
+  pinnedSessionIds?: string[]
   error?: ApiError
+}
+
+export interface SessionListRow {
+  key: string
+  kind: string
+  title: string
+  depth: number
+  sessionId: string
+  workspaceId: string
+  running: boolean
+  updatedAt: number
+  archived: boolean
+  pinned: boolean
 }
 
 export interface DeviceListResponse {

@@ -18,6 +18,7 @@ import {
   PromptImage,
   SessionCreateResponse,
   SessionInfo,
+  SessionListRow,
   StreamFrame,
   StreamItem,
   WorkspaceInfo,
@@ -64,7 +65,7 @@ struct Index {
   @State messages: ChatViewItem[] = []
   @State liveText: string = ''
   @State liveReasoning: string = ''
-  @State showReasoning: boolean = true
+  @State showReasoning: boolean = false
   @State running: boolean = false
   @State inputText: string = ''
   @State pendingImages: PendingImage[] = []
@@ -86,6 +87,14 @@ struct Index {
   @State systemLanguage: string = 'en'
   @State systemDark: boolean = false
   @State searchQuery: string = ''
+  @State sessionGroupMode: string = 'workspace'
+  @State sessionSortMode: string = 'updated'
+  @State sessionFilterMode: string = 'hideArchived'
+  @State manualSessionOrder: string[] = []
+  @State archivedSessionIds: string[] = []
+  @State pinnedSessionIds: string[] = []
+  @State expandedTraceIds: string[] = []
+  @State showViewOptions: boolean = false
   @State isWide: boolean = false
   @State showSidebar: boolean = true
   @State devices: DeviceInfo[] = []
@@ -533,6 +542,35 @@ struct Index {
       if (!isNaN(savedFontLevel) && savedFontLevel >= 0 && savedFontLevel < FONT_SCALES.length) {
         this.fontLevel = savedFontLevel
       }
+      const savedGroupMode: string = await this.store.getString('sessionGroupMode', 'workspace')
+      if (savedGroupMode === 'workspace' || savedGroupMode === 'tree' || savedGroupMode === 'flat') {
+        this.sessionGroupMode = savedGroupMode
+      }
+      const savedSortMode: string = await this.store.getString('sessionSortMode', 'updated')
+      if (savedSortMode === 'manual' || savedSortMode === 'updated') {
+        this.sessionSortMode = savedSortMode
+      }
+      const savedFilterMode: string = await this.store.getString('sessionFilterMode', 'hideArchived')
+      if (savedFilterMode === 'hideArchived' || savedFilterMode === 'showArchived' ||
+        savedFilterMode === 'onlyArchived') {
+        this.sessionFilterMode = savedFilterMode
+      }
+      const savedManualOrder: string = await this.store.getString('sessionManualOrder', '')
+      if (savedManualOrder.length > 0) {
+        try {
+          const parsed: string[] = JSON.parse(savedManualOrder) as string[]
+          const validOrder: string[] = []
+          if (Array.isArray(parsed)) {
+            for (let i: number = 0; i < parsed.length; i++) {
+              if (typeof parsed[i] === 'string' && parsed[i].length > 0) {
+                validOrder.push(parsed[i])
+              }
+            }
+          }
+          this.manualSessionOrder = validOrder
+        } catch (e) {
+        }
+      }
       this.serverUrl = savedUrl
       this.deviceName = savedName.length > 0 ? savedName : 'HarmonyOS 设备'
       if (savedUrl.length > 0 && savedToken.length > 0) {
@@ -562,6 +600,8 @@ struct Index {
       this.errorBanner = ''
       this.workspaces = data.workspaces ? data.workspaces : []
       this.sessions = data.sessions ? data.sessions : []
+      this.archivedSessionIds = data.archivedSessionIds ? data.archivedSessionIds : []
+      this.pinnedSessionIds = data.pinnedSessionIds ? data.pinnedSessionIds : []
       this.defaultWorkspaceId = data.defaultWorkspaceId ? data.defaultWorkspaceId : ''
       if (data.device && data.device.name) {
         this.deviceName = data.device.name
@@ -656,6 +696,8 @@ struct Index {
     this.messages = []
     this.liveText = ''
     this.liveReasoning = ''
+    this.showReasoning = false
+    this.expandedTraceIds = []
     this.running = false
     this.activeSessionId = ''
     this.activeSessionTitle = ''
@@ -663,6 +705,9 @@ struct Index {
     this.errorBanner = ''
     this.sessions = []
     this.workspaces = []
+    this.archivedSessionIds = []
+    this.pinnedSessionIds = []
+    this.expandedTraceIds = []
     this.selectedWorkspaceId = ''
     this.devices = []
     this.currentDeviceId = ''
@@ -690,14 +735,30 @@ struct Index {
     return this.t('选择工作区', 'Choose workspace')
   }
 
-  private visibleSessions(): SessionInfo[] {
-    const result: SessionInfo[] = []
+  private isSessionArchived(sessionId: string): boolean {
+    return this.archivedSessionIds.indexOf(sessionId) >= 0
+  }
+
+  private isSessionPinned(sessionId: string): boolean {
+    return this.pinnedSessionIds.indexOf(sessionId) >= 0
+  }
+
+  private sessionById(sessionId: string): SessionInfo | undefined {
     for (let i: number = 0; i < this.sessions.length; i++) {
-      if (this.sessions[i].workspaceId === this.selectedWorkspaceId) {
-        result.push(this.sessions[i])
+      if (this.sessions[i].id === sessionId) {
+        return this.sessions[i]
       }
     }
-    return result
+    return undefined
+  }
+
+  private workspaceTitleById(workspaceId: string): string {
+    for (let i: number = 0; i < this.workspaces.length; i++) {
+      if (this.workspaces[i].id === workspaceId) {
+        return this.workspaces[i].title
+      }
+    }
+    return ''
   }
 
   private relativeTime(timestamp: number): string {
@@ -783,6 +844,8 @@ struct Index {
     this.messages = []
     this.liveText = ''
     this.liveReasoning = ''
+    this.showReasoning = false
+    this.expandedTraceIds = []
     this.running = session.running
     this.errorBanner = ''
     this.localRequestImages.clear()
@@ -1253,6 +1316,52 @@ struct Index {
     return ''
   }
 
+  private traceExpanded(id: string): boolean {
+    return this.expandedTraceIds.indexOf(id) >= 0
+  }
+
+  private toggleTrace(id: string): void {
+    const next: string[] = this.expandedTraceIds.slice()
+    const index: number = next.indexOf(id)
+    if (index >= 0) {
+      next.splice(index, 1)
+    } else {
+      next.push(id)
+    }
+    this.expandedTraceIds = next
+  }
+
+  private traceSummary(text: string, limit: number): string {
+    let value: string = text.trim()
+    const newline: number = value.indexOf('\n')
+    if (newline >= 0) {
+      value = value.substring(0, newline)
+    }
+    value = value.split('\t').join(' ').trim()
+    while (value.indexOf('  ') >= 0) {
+      value = value.split('  ').join(' ')
+    }
+    return shortText(value, limit)
+  }
+
+  private reasoningSummary(): string {
+    return this.traceSummary(this.liveReasoning.split('**').join(''), 84)
+  }
+
+  private toolSummary(message: ChatViewItem): string {
+    return this.traceSummary(message.toolArguments, 76)
+  }
+
+  private toolHasDetails(message: ChatViewItem): boolean {
+    return message.toolArguments.length > 0 || message.toolOutput.length > 0
+  }
+
+  private messageRenderKey(message: ChatViewItem): string {
+    return message.id + ':' + message.kind + ':' + message.text.length + ':' +
+      message.toolStatus + ':' + message.toolArguments.length + ':' + message.toolOutput.length + ':' +
+      message.noticeLevel + ':' + message.imageCount
+  }
+
   private canSend(): boolean {
     return !this.running && (this.inputText.trim().length > 0 || this.pendingImages.length > 0)
   }
@@ -1266,6 +1375,24 @@ struct Index {
     }
     if (name === 'workspace') {
       return $r('sys.symbol.square_grid_2x2')
+    }
+    if (name === 'view_options') {
+      return $r('sys.symbol.slider_horizontal_2')
+    }
+    if (name === 'think') {
+      return $r('sys.symbol.lightbulb')
+    }
+    if (name === 'tool') {
+      return $r('sys.symbol.wrench_and_screwdriver')
+    }
+    if (name === 'pin_fill') {
+      return $r('sys.symbol.pin_fill')
+    }
+    if (name === 'archive') {
+      return $r('sys.symbol.archivebox')
+    }
+    if (name === 'chevron_up') {
+      return $r('sys.symbol.chevron_up')
     }
     if (name === 'chevron_down') {
       return $r('sys.symbol.chevron_down')
@@ -1376,56 +1503,330 @@ struct Index {
     return this.t('新对话', 'New chat')
   }
 
-  private filteredSessions(): SessionInfo[] {
-    const query: string = this.searchQuery.trim().toLowerCase()
-    const result: SessionInfo[] = []
-    const source: SessionInfo[] = this.visibleSessions()
-    for (let i: number = 0; i < source.length; i++) {
-      if (query.length === 0 || source[i].title.toLowerCase().indexOf(query) >= 0) {
-        result.push(source[i])
-      }
+  private matchesSessionFilter(session: SessionInfo): boolean {
+    const archived: boolean = this.isSessionArchived(session.id)
+    if (this.sessionFilterMode === 'hideArchived') {
+      return !archived
     }
-    return result
+    if (this.sessionFilterMode === 'onlyArchived') {
+      return archived
+    }
+    return true
   }
 
-  private sessionGroupKey(timestamp: number): string {
-    const now: Date = new Date()
-    const target: Date = new Date(timestamp > 0 ? timestamp : Date.now())
-    const todayStart: number = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
-    const targetStart: number = new Date(target.getFullYear(), target.getMonth(), target.getDate()).getTime()
-    const days: number = Math.floor((todayStart - targetStart) / 86400000)
-    if (days <= 0) {
-      return 'today'
-    }
-    if (days < 7) {
-      return 'week'
-    }
-    if (days < 30) {
-      return 'month'
-    }
-    return 'older'
-  }
-
-  private sessionGroupLabel(timestamp: number): string {
-    const key: string = this.sessionGroupKey(timestamp)
-    if (key === 'today') {
-      return this.t('今天', 'Today')
-    }
-    if (key === 'week') {
-      return this.t('7 天内', '7 Days')
-    }
-    if (key === 'month') {
-      return this.t('30 天内', '30 Days')
-    }
-    return this.t('更早', 'Older')
-  }
-
-  private showGroupHeader(index: number): boolean {
-    const source: SessionInfo[] = this.filteredSessions()
-    if (index === 0) {
+  private sessionMatchesQuery(session: SessionInfo, query: string): boolean {
+    if (session.title.toLowerCase().indexOf(query) >= 0) {
       return true
     }
-    return this.sessionGroupKey(source[index].updatedAt) !== this.sessionGroupKey(source[index - 1].updatedAt)
+    return this.workspaceTitleById(session.workspaceId).toLowerCase().indexOf(query) >= 0
+  }
+
+  private compareManualOrder(a: SessionInfo, b: SessionInfo): number {
+    const aIndex: number = this.manualSessionOrder.indexOf(a.id)
+    const bIndex: number = this.manualSessionOrder.indexOf(b.id)
+    if (aIndex >= 0 && bIndex >= 0) {
+      return aIndex - bIndex
+    }
+    if (aIndex >= 0) {
+      return -1
+    }
+    if (bIndex >= 0) {
+      return 1
+    }
+    const aArchived: number = this.isSessionArchived(a.id) ? 1 : 0
+    const bArchived: number = this.isSessionArchived(b.id) ? 1 : 0
+    if (aArchived !== bArchived) {
+      return aArchived - bArchived
+    }
+    return b.updatedAt - a.updatedAt
+  }
+
+  private sortSessions(source: SessionInfo[], mode: string): SessionInfo[] {
+    const pinned: SessionInfo[] = []
+    const ordinary: SessionInfo[] = []
+    for (let i: number = 0; i < source.length; i++) {
+      if (this.isSessionPinned(source[i].id)) {
+        pinned.push(source[i])
+      } else {
+        ordinary.push(source[i])
+      }
+    }
+    if (mode === 'manual') {
+      pinned.sort((a: SessionInfo, b: SessionInfo): number => this.compareManualOrder(a, b))
+      ordinary.sort((a: SessionInfo, b: SessionInfo): number => this.compareManualOrder(a, b))
+    } else {
+      pinned.sort((a: SessionInfo, b: SessionInfo): number => b.updatedAt - a.updatedAt)
+      ordinary.sort((a: SessionInfo, b: SessionInfo): number => b.updatedAt - a.updatedAt)
+    }
+    return pinned.concat(ordinary)
+  }
+
+  private sessionListRow(session: SessionInfo, depth: number): SessionListRow {
+    return {
+      key: 'session:' + session.id,
+      kind: 'session',
+      title: session.title,
+      depth: depth,
+      sessionId: session.id,
+      workspaceId: session.workspaceId,
+      running: session.running,
+      updatedAt: session.updatedAt,
+      archived: this.isSessionArchived(session.id),
+      pinned: this.isSessionPinned(session.id)
+    }
+  }
+
+  private workspaceListRow(workspace: WorkspaceInfo, depth: number): SessionListRow {
+    return {
+      key: 'workspace:' + workspace.id,
+      kind: 'workspace',
+      title: workspace.title,
+      depth: depth,
+      sessionId: '',
+      workspaceId: workspace.id,
+      running: false,
+      updatedAt: 0,
+      archived: false,
+      pinned: false
+    }
+  }
+
+  private workspaceParentId(workspace: WorkspaceInfo): string {
+    const parentId: string = workspace.parentId ? workspace.parentId : ''
+    if (parentId.length === 0) {
+      return ''
+    }
+    for (let i: number = 0; i < this.workspaces.length; i++) {
+      if (this.workspaces[i].id === parentId) {
+        return parentId
+      }
+    }
+    return ''
+  }
+
+  private appendTreeRows(rows: SessionListRow[], parentId: string, depth: number,
+    sorted: SessionInfo[], visited: string[]): void {
+    for (let i: number = 0; i < this.workspaces.length; i++) {
+      const workspace: WorkspaceInfo = this.workspaces[i]
+      if (visited.indexOf(workspace.id) >= 0 || this.workspaceParentId(workspace) !== parentId) {
+        continue
+      }
+      visited.push(workspace.id)
+      const start: number = rows.length
+      rows.push(this.workspaceListRow(workspace, depth))
+      this.appendTreeRows(rows, workspace.id, depth + 1, sorted, visited)
+      for (let j: number = 0; j < sorted.length; j++) {
+        if (sorted[j].workspaceId === workspace.id) {
+          rows.push(this.sessionListRow(sorted[j], depth))
+        }
+      }
+      if (rows.length === start + 1) {
+        rows.pop()
+      }
+    }
+  }
+
+  private sessionRows(): SessionListRow[] {
+    const query: string = this.searchQuery.trim().toLowerCase()
+    const filtered: SessionInfo[] = []
+    for (let i: number = 0; i < this.sessions.length; i++) {
+      if (this.matchesSessionFilter(this.sessions[i])) {
+        filtered.push(this.sessions[i])
+      }
+    }
+    if (query.length > 0) {
+      const matched: SessionInfo[] = []
+      for (let i: number = 0; i < filtered.length; i++) {
+        if (this.sessionMatchesQuery(filtered[i], query)) {
+          matched.push(filtered[i])
+        }
+      }
+      const sortedMatches: SessionInfo[] = this.sortSessions(matched, this.sessionSortMode)
+      const searchRows: SessionListRow[] = []
+      for (let i: number = 0; i < sortedMatches.length; i++) {
+        searchRows.push(this.sessionListRow(sortedMatches[i], 0))
+      }
+      return searchRows
+    }
+    const sorted: SessionInfo[] = this.sortSessions(filtered, this.sessionSortMode)
+    const rows: SessionListRow[] = []
+    if (this.sessionGroupMode === 'flat') {
+      for (let i: number = 0; i < sorted.length; i++) {
+        rows.push(this.sessionListRow(sorted[i], 0))
+      }
+      return rows
+    }
+    if (this.sessionGroupMode === 'tree') {
+      this.appendTreeRows(rows, '', 0, sorted, [])
+      return rows
+    }
+    const groupedWorkspaceIds: string[] = []
+    for (let i: number = 0; i < this.workspaces.length; i++) {
+      const workspace: WorkspaceInfo = this.workspaces[i]
+      const own: SessionInfo[] = []
+      for (let j: number = 0; j < sorted.length; j++) {
+        if (sorted[j].workspaceId === workspace.id) {
+          own.push(sorted[j])
+        }
+      }
+      if (own.length === 0) {
+        continue
+      }
+      groupedWorkspaceIds.push(workspace.id)
+      rows.push(this.workspaceListRow(workspace, 0))
+      for (let j: number = 0; j < own.length; j++) {
+        rows.push(this.sessionListRow(own[j], 0))
+      }
+    }
+    for (let i: number = 0; i < sorted.length; i++) {
+      if (groupedWorkspaceIds.indexOf(sorted[i].workspaceId) < 0) {
+        rows.push(this.sessionListRow(sorted[i], 0))
+      }
+    }
+    return rows
+  }
+
+  private sessionGroupModeLabel(): string {
+    if (this.sessionGroupMode === 'tree') {
+      return this.t('工作区树', 'Workspace Tree')
+    }
+    if (this.sessionGroupMode === 'flat') {
+      return this.t('单一列表', 'In one list')
+    }
+    return this.t('工作区', 'Workspace')
+  }
+
+  private sessionSortModeLabel(): string {
+    if (this.sessionSortMode === 'manual') {
+      return this.t('手动', 'Manual')
+    }
+    return this.t('最近更新', 'Last updated')
+  }
+
+  private sessionFilterModeLabel(): string {
+    if (this.sessionFilterMode === 'showArchived') {
+      return this.t('全部对话（含已归档）', 'All conversations (show archived)')
+    }
+    if (this.sessionFilterMode === 'onlyArchived') {
+      return this.t('仅已归档', 'Archived only')
+    }
+    return this.t('隐藏已归档', 'Hide archived')
+  }
+
+  private sessionViewSummary(): string {
+    return this.sessionGroupModeLabel() + ' · ' + this.sessionSortModeLabel() + ' · ' +
+      this.sessionFilterModeLabel()
+  }
+
+  private viewOptionSelected(kind: string, value: string): boolean {
+    if (kind === 'group') {
+      return this.sessionGroupMode === value
+    }
+    if (kind === 'sort') {
+      return this.sessionSortMode === value
+    }
+    return this.sessionFilterMode === value
+  }
+
+  private emptySessionListLabel(): string {
+    if (this.searchQuery.trim().length > 0) {
+      return this.t('没有匹配的对话', 'No matching chats')
+    }
+    if (this.sessionFilterMode === 'onlyArchived') {
+      return this.t('还没有已归档的对话', 'No archived sessions yet')
+    }
+    return this.t('还没有对话', 'No conversations yet')
+  }
+
+  private async selectSessionViewOption(kind: string, value: string): Promise<void> {
+    if (kind === 'group' && (value === 'workspace' || value === 'tree' || value === 'flat')) {
+      this.sessionGroupMode = value
+      await this.store.setString('sessionGroupMode', value)
+      return
+    }
+    if (kind === 'filter' && (value === 'hideArchived' || value === 'showArchived' ||
+      value === 'onlyArchived')) {
+      this.sessionFilterMode = value
+      await this.store.setString('sessionFilterMode', value)
+      return
+    }
+    if (kind !== 'sort' || (value !== 'manual' && value !== 'updated')) {
+      return
+    }
+    if (value === 'updated') {
+      this.sessionSortMode = 'updated'
+      this.manualSessionOrder = []
+      await this.store.setString('sessionSortMode', 'updated')
+      await this.store.deleteKey('sessionManualOrder')
+      return
+    }
+    if (this.sessionSortMode !== 'manual' || this.manualSessionOrder.length === 0) {
+      const snapshot: SessionInfo[] = this.sortSessions(this.sessions, 'updated')
+      const order: string[] = []
+      for (let i: number = 0; i < snapshot.length; i++) {
+        order.push(snapshot[i].id)
+      }
+      this.manualSessionOrder = order
+      await this.store.setString('sessionManualOrder', JSON.stringify(order))
+    }
+    this.sessionSortMode = 'manual'
+    await this.store.setString('sessionSortMode', 'manual')
+  }
+
+  private manualOrderWithSessions(): string[] {
+    const order: string[] = this.manualSessionOrder.slice()
+    const sorted: SessionInfo[] = this.sortSessions(this.sessions, 'manual')
+    for (let i: number = 0; i < sorted.length; i++) {
+      if (order.indexOf(sorted[i].id) < 0) {
+        order.push(sorted[i].id)
+      }
+    }
+    return order
+  }
+
+  private manualNeighborId(sessionId: string, delta: number): string {
+    const session: SessionInfo | undefined = this.sessionById(sessionId)
+    if (session === undefined || this.isSessionArchived(sessionId)) {
+      return ''
+    }
+    const ordered: SessionInfo[] = this.sortSessions(this.sessions, 'manual')
+    const candidates: SessionInfo[] = []
+    const pinned: boolean = this.isSessionPinned(sessionId)
+    for (let i: number = 0; i < ordered.length; i++) {
+      if (this.isSessionPinned(ordered[i].id) !== pinned || this.isSessionArchived(ordered[i].id)) {
+        continue
+      }
+      if (this.sessionGroupMode !== 'flat' && ordered[i].workspaceId !== session.workspaceId) {
+        continue
+      }
+      candidates.push(ordered[i])
+    }
+    const index: number = candidates.findIndex((item: SessionInfo): boolean => item.id === sessionId)
+    const target: number = index + delta
+    if (index < 0 || target < 0 || target >= candidates.length) {
+      return ''
+    }
+    return candidates[target].id
+  }
+
+  private moveManualSession(sessionId: string, delta: number): void {
+    if (this.sessionSortMode !== 'manual' || this.searchQuery.trim().length > 0) {
+      return
+    }
+    const neighborId: string = this.manualNeighborId(sessionId, delta)
+    if (neighborId.length === 0) {
+      return
+    }
+    const order: string[] = this.manualOrderWithSessions()
+    const from: number = order.indexOf(sessionId)
+    const to: number = order.indexOf(neighborId)
+    if (from < 0 || to < 0) {
+      return
+    }
+    order[from] = neighborId
+    order[to] = sessionId
+    this.manualSessionOrder = order
+    this.store.setString('sessionManualOrder', JSON.stringify(order))
   }
 
   private languageLabel(): string {
@@ -1505,6 +1906,9 @@ struct Index {
       }
       if (this.showWorkspaceSheet) {
         this.WorkspaceSheet()
+      }
+      if (this.showViewOptions) {
+        this.SessionViewOptionsSheet()
       }
       if (this.showSettings) {
         this.SettingsView()
@@ -1801,6 +2205,28 @@ struct Index {
         this.showWorkspaceSheet = true
       })
 
+      Row() {
+        this.AppIcon('view_options', 15, 'secondary')
+        Text(this.t('视图选项', 'View options'))
+          .fontSize(this.fs(12))
+          .fontColor(this.pal().textSecondary)
+          .margin({ left: 6 })
+        Text(this.sessionViewSummary())
+          .fontSize(this.fs(11))
+          .fontColor(this.pal().textMuted)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .textAlign(TextAlign.End)
+          .layoutWeight(1)
+          .margin({ left: 10, right: 4 })
+        this.AppIcon('chevron_right', 13, 'muted')
+      }
+      .width('100%')
+      .padding({ left: 16, right: 14, top: 2, bottom: 6 })
+      .onClick(() => {
+        this.showViewOptions = true
+      })
+
       if (this.errorBanner.length > 0) {
         Text(this.errorBanner)
           .fontSize(this.fs(11))
@@ -1811,34 +2237,71 @@ struct Index {
           .padding({ left: 16, right: 16, top: 4, bottom: 4 })
       }
 
-      if (this.filteredSessions().length > 0) {
+      if (this.sessionRows().length > 0) {
         List() {
-          ForEach(this.filteredSessions(), (session: SessionInfo, index: number) => {
+          ForEach(this.sessionRows(), (row: SessionListRow) => {
             ListItem() {
-              Column() {
-                if (this.showGroupHeader(index)) {
-                  Text(this.sessionGroupLabel(session.updatedAt))
-                    .fontSize(this.fs(11))
-                    .fontColor(this.pal().textMuted)
-                    .width('100%')
-                    .padding({ left: 10, top: index === 0 ? 4 : 14, bottom: 5 })
-                }
+              if (row.kind === 'workspace') {
                 Row() {
-                  if (session.running) {
-                    Circle({ width: 7, height: 7 })
-                      .fill(this.pal().accent)
-                      .margin({ right: 6 })
-                  }
-                  Text(session.title)
-                    .fontSize(this.fs(15))
-                    .fontWeight(this.currentPage === 'chat' && this.activeSessionId === session.id ?
-                    FontWeight.Medium : FontWeight.Regular)
-                    .fontColor(this.currentPage === 'chat' && this.activeSessionId === session.id ?
-                    this.pal().selectedRowText : this.pal().text)
+                  this.AppIcon('workspace', 13, 'muted')
+                  Text(row.title)
+                    .fontSize(this.fs(12))
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor(this.pal().textMuted)
                     .maxLines(1)
                     .textOverflow({ overflow: TextOverflow.Ellipsis })
                     .layoutWeight(1)
-                  if (this.currentPage === 'chat' && this.activeSessionId === session.id) {
+                    .margin({ left: 6 })
+                }
+                .width('100%')
+                .padding({ left: 10 + row.depth * 14, right: 12, top: 10, bottom: 4 })
+              } else {
+                Row() {
+                  if (row.pinned) {
+                    this.AppIcon('pin_fill', 13, 'secondary')
+                  }
+                  if (row.running) {
+                    Circle({ width: 7, height: 7 })
+                      .fill(this.pal().accent)
+                      .margin({ left: row.pinned ? 6 : 0, right: 6 })
+                  } else if (row.pinned) {
+                    Blank().width(6)
+                  }
+                  Text(row.title)
+                    .fontSize(this.fs(15))
+                    .fontWeight(this.currentPage === 'chat' && this.activeSessionId === row.sessionId ?
+                    FontWeight.Medium : FontWeight.Regular)
+                    .fontColor(this.currentPage === 'chat' && this.activeSessionId === row.sessionId ?
+                    this.pal().selectedRowText : (row.archived ? this.pal().textMuted : this.pal().text))
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                    .layoutWeight(1)
+                  if (row.archived) {
+                    Stack({ alignContent: Alignment.Center }) {
+                      this.AppIcon('archive', 13, 'muted')
+                    }
+                      .width(16)
+                      .height(20)
+                      .margin({ left: 6 })
+                  } else if (this.sessionSortMode === 'manual' && this.searchQuery.trim().length === 0) {
+                    Stack({ alignContent: Alignment.Center }) {
+                      this.AppIcon('chevron_up', 15, 'muted')
+                    }
+                    .width(22)
+                    .height(32)
+                    .margin({ left: 4 })
+                    .onClick(() => {
+                      this.moveManualSession(row.sessionId, -1)
+                    })
+                    Stack({ alignContent: Alignment.Center }) {
+                      this.AppIcon('chevron_down', 15, 'muted')
+                    }
+                    .width(22)
+                    .height(32)
+                    .onClick(() => {
+                      this.moveManualSession(row.sessionId, 1)
+                    })
+                  } else if (this.currentPage === 'chat' && this.activeSessionId === row.sessionId) {
                     Stack({ alignContent: Alignment.Center }) {
                       this.AppIcon('more', 19, 'selected')
                     }
@@ -1846,20 +2309,30 @@ struct Index {
                   }
                 }
                 .width('100%')
-                .padding({ left: 12, right: 12, top: 10, bottom: 10 })
-                .backgroundColor(this.currentPage === 'chat' && this.activeSessionId === session.id ?
+                .padding({ left: 12 + row.depth * 14, right: 8, top: 10, bottom: 10 })
+                .backgroundColor(this.currentPage === 'chat' && this.activeSessionId === row.sessionId ?
                 this.pal().selectedRowBg : '#00000000')
                 .borderRadius(14)
                 .onClick(() => {
+                  if (row.archived) {
+                    promptAction.showToast({
+                      message: this.t('已归档的对话，需先在 DSH 中恢复', 'This conversation is archived. Restore it in DSH first.'),
+                      duration: 2000
+                    })
+                    return
+                  }
+                  const session: SessionInfo | undefined = this.sessionById(row.sessionId)
+                  if (session === undefined) {
+                    return
+                  }
                   this.openSession(session)
                   if (!this.isWide) {
                     this.showSidebar = false
                   }
                 })
               }
-              .width('100%')
             }
-          }, (session: SessionInfo) => session.id)
+          }, (row: SessionListRow) => row.key)
         }
         .width('100%')
         .layoutWeight(1)
@@ -1868,11 +2341,10 @@ struct Index {
         .edgeEffect(EdgeEffect.Spring)
       } else {
         Column() {
-          Text(this.searchQuery.trim().length > 0 ? this.t('没有匹配的对话', 'No matching chats') :
-            this.t('还没有对话', 'No conversations yet'))
+          Text(this.emptySessionListLabel())
             .fontSize(this.fs(14))
             .fontColor(this.pal().textSecondary)
-          if (this.searchQuery.trim().length === 0) {
+          if (this.searchQuery.trim().length === 0 && this.sessionFilterMode !== 'onlyArchived') {
             Text(this.t('输入第一个问题，答案会出现在这里。', 'Ask your first question and it will appear here.'))
               .fontSize(this.fs(12))
               .fontColor(this.pal().textMuted)
@@ -1963,7 +2435,7 @@ struct Index {
             ListItem() {
               this.MessageBubble(message)
             }
-          }, (message: ChatViewItem) => message.id)
+          }, (message: ChatViewItem) => this.messageRenderKey(message))
           if (this.running || this.liveText.length > 0 || this.liveReasoning.length > 0) {
             ListItem() {
               this.LiveBubble()
@@ -1981,6 +2453,106 @@ struct Index {
     .width('100%')
     .height('100%')
     .backgroundColor(this.pal().chatBg)
+  }
+
+  @Builder
+  ToolTraceRow(message: ChatViewItem) {
+    Column() {
+      Row() {
+        Stack({ alignContent: Alignment.Center }) {
+          this.AppIcon('tool', 15, 'secondary')
+        }
+        .width(22)
+        .height(26)
+        Text(message.toolName.length > 0 ? message.toolName : this.t('工具', 'Tool'))
+          .fontSize(this.fs(14))
+          .fontWeight(FontWeight.Medium)
+          .fontColor(message.toolStatus === 'error' ? this.pal().danger : this.pal().textSecondary)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .constraintSize({ maxWidth: '55%' })
+        if (this.toolSummary(message).length > 0) {
+          Text(this.toolSummary(message))
+            .fontSize(this.fs(12))
+            .fontColor(this.pal().textMuted)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .layoutWeight(1)
+            .margin({ left: 8 })
+        } else {
+          Blank()
+        }
+        if (message.toolStatus === 'running') {
+          LoadingProgress()
+            .width(12)
+            .height(12)
+            .color(this.pal().accent)
+            .margin({ left: 6 })
+        }
+        if (this.toolStatusLabel(message.toolStatus).length > 0) {
+          Text(this.toolStatusLabel(message.toolStatus))
+            .fontSize(this.fs(11))
+            .fontColor(message.toolStatus === 'error' ? this.pal().danger :
+              (message.toolStatus === 'running' ? this.pal().accent : this.pal().textMuted))
+            .margin({ left: 6 })
+        }
+        if (this.toolHasDetails(message)) {
+          Stack({ alignContent: Alignment.Center }) {
+            this.AppIcon('chevron_down', 15, 'secondary')
+          }
+            .width(18)
+            .height(22)
+            .margin({ left: 2 })
+            .rotate({ angle: this.traceExpanded(message.id) ? 180 : 0 })
+        }
+      }
+      .width('100%')
+      .padding({ top: 6, bottom: 6 })
+      .onClick(() => {
+        if (this.toolHasDetails(message)) {
+          this.toggleTrace(message.id)
+        }
+      })
+      if (this.traceExpanded(message.id) && this.toolHasDetails(message)) {
+        Column() {
+          if (message.toolArguments.length > 0) {
+            Text(this.t('参数', 'Arguments'))
+              .fontSize(this.fs(11))
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.pal().textMuted)
+              .width('100%')
+            Text(shortText(message.toolArguments, 1600))
+              .fontSize(this.fs(12))
+              .lineHeight(this.fs(18))
+              .fontColor(this.pal().textSecondary)
+              .copyOption(CopyOptions.LocalDevice)
+              .width('100%')
+              .margin({ top: 3 })
+          }
+          if (message.toolOutput.length > 0) {
+            Text(this.t('结果', 'Result'))
+              .fontSize(this.fs(11))
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.pal().textMuted)
+              .width('100%')
+              .margin({ top: message.toolArguments.length > 0 ? 9 : 0 })
+            Text(shortText(message.toolOutput, 1600))
+              .fontSize(this.fs(12))
+              .lineHeight(this.fs(18))
+              .fontColor(this.pal().textSecondary)
+              .copyOption(CopyOptions.LocalDevice)
+              .width('100%')
+              .margin({ top: 3 })
+          }
+        }
+        .width('100%')
+        .alignItems(HorizontalAlign.Start)
+        .padding({ left: 22, right: 8, bottom: 8 })
+      }
+    }
+    .width('100%')
+    .constraintSize({ maxWidth: 620 })
+    .alignItems(HorizontalAlign.Start)
   }
 
   @Builder
@@ -2045,43 +2617,7 @@ struct Index {
       .justifyContent(FlexAlign.Center)
     } else if (message.kind === 'tool') {
       Row() {
-        Column() {
-          Row() {
-            Text(this.t('工具', 'Tool'))
-              .fontSize(this.fs(11))
-              .fontColor(this.pal().textMuted)
-            Text(message.toolName)
-              .fontSize(this.fs(13))
-              .fontWeight(FontWeight.Medium)
-              .fontColor(this.pal().text)
-              .margin({ left: 8 })
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-              .layoutWeight(1)
-            Text(this.toolStatusLabel(message.toolStatus))
-              .fontSize(this.fs(11))
-              .fontColor(message.toolStatus === 'error' ? this.pal().danger :
-                (message.toolStatus === 'running' ? this.pal().accent : this.pal().success))
-              .margin({ left: 8 })
-          }
-          .width('100%')
-          if (message.toolOutput.length > 0) {
-            Text(shortText(message.toolOutput, 420))
-              .fontSize(this.fs(12))
-              .lineHeight(this.fs(18))
-              .fontColor(this.pal().textSecondary)
-              .maxLines(6)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-              .margin({ top: 7 })
-              .width('100%')
-          }
-        }
-        .width('100%')
-        .constraintSize({ maxWidth: 620 })
-        .padding(12)
-        .backgroundColor(this.pal().surfaceSoft)
-        .borderRadius(14)
-        .border({ width: 1, color: this.pal().borderSoft })
+        this.ToolTraceRow(message)
       }
       .width('100%')
       .justifyContent(FlexAlign.Center)
@@ -2106,35 +2642,53 @@ struct Index {
     Row() {
       Column() {
         if (this.liveReasoning.length > 0) {
-          Row() {
-            Text(this.t('思考过程', 'Thought process'))
-              .fontSize(this.fs(13))
-              .fontWeight(FontWeight.Medium)
-              .fontColor(this.pal().textSecondary)
-            Stack({ alignContent: Alignment.Center }) {
-              this.AppIcon('chevron_down', 15, 'secondary')
-            }
-              .margin({ left: 5 })
-              .rotate({ angle: this.showReasoning ? 180 : 0 })
-          }
-          .padding({ top: 4, bottom: 8 })
-          .onClick(() => {
-            this.showReasoning = !this.showReasoning
-          })
-          if (this.showReasoning) {
-            Column() {
-              Text(this.liveReasoning)
-                .fontSize(this.fs(12))
-                .lineHeight(this.fs(19))
-                .fontColor(this.pal().textMuted)
-                .copyOption(CopyOptions.LocalDevice)
+          Column() {
+            Row() {
+              Stack({ alignContent: Alignment.Center }) {
+                this.AppIcon('think', 15, 'secondary')
+              }
+              .width(22)
+              .height(26)
+              Text(this.t('思考过程', 'Thought process'))
+                .fontSize(this.fs(14))
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.pal().textSecondary)
+              if (this.reasoningSummary().length > 0) {
+                Text(this.reasoningSummary())
+                  .fontSize(this.fs(12))
+                  .fontColor(this.pal().textMuted)
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  .layoutWeight(1)
+                  .margin({ left: 8 })
+              } else {
+                Blank()
+              }
+              Stack({ alignContent: Alignment.Center }) {
+                this.AppIcon('chevron_down', 15, 'secondary')
+              }
+                .width(18)
+                .height(22)
+                .margin({ left: 2 })
+                .rotate({ angle: this.showReasoning ? 180 : 0 })
             }
             .width('100%')
-            .alignItems(HorizontalAlign.Start)
-            .padding({ left: 12, top: 2, bottom: 2 })
-            .border({ width: { left: 2 }, color: this.pal().border })
-            .margin({ bottom: 8 })
+            .padding({ top: 4, bottom: 6 })
+            .onClick(() => {
+              this.showReasoning = !this.showReasoning
+            })
+            if (this.showReasoning) {
+              Text(this.liveReasoning)
+                .fontSize(this.fs(13))
+                .lineHeight(this.fs(20))
+                .fontColor(this.pal().textSecondary)
+                .copyOption(CopyOptions.LocalDevice)
+                .width('100%')
+                .padding({ left: 22, right: 8, bottom: 8 })
+            }
           }
+          .width('100%')
+          .alignItems(HorizontalAlign.Start)
         }
         if (this.liveText.length > 0) {
           Text(this.liveText + '▍')
@@ -2308,6 +2862,99 @@ struct Index {
   }
 
   @Builder
+  ViewOptionRow(kind: string, value: string, labelZh: string, labelEn: string) {
+    Row() {
+      Text(this.t(labelZh, labelEn))
+        .fontSize(this.fs(15))
+        .fontWeight(this.viewOptionSelected(kind, value) ? FontWeight.Medium : FontWeight.Regular)
+        .fontColor(this.pal().text)
+        .layoutWeight(1)
+      if (this.viewOptionSelected(kind, value)) {
+        this.AppIcon('check', 18, 'accent')
+      }
+    }
+    .width('100%')
+    .padding({ left: 14, right: 14, top: 10, bottom: 10 })
+    .backgroundColor(this.viewOptionSelected(kind, value) ? this.pal().accentSoft : '#00000000')
+    .borderRadius(12)
+    .onClick(() => {
+      this.selectSessionViewOption(kind, value)
+    })
+  }
+
+  @Builder
+  SessionViewOptionsSheet() {
+    Stack({ alignContent: Alignment.Bottom }) {
+      Column()
+        .width('100%')
+        .height('100%')
+        .backgroundColor(this.pal().scrim)
+        .onClick(() => {
+          this.showViewOptions = false
+        })
+      Column() {
+        Row() {
+          Text(this.t('视图选项', 'View options'))
+            .fontSize(this.fs(19))
+            .fontWeight(FontWeight.Bold)
+            .fontColor(this.pal().text)
+          Blank()
+          Text(this.t('完成', 'Done'))
+            .fontSize(this.fs(14))
+            .fontColor(this.pal().accent)
+            .padding(8)
+            .onClick(() => {
+              this.showViewOptions = false
+            })
+        }
+        .width('100%')
+        .margin({ bottom: 6 })
+        Scroll() {
+          Column() {
+            Text(this.t('分组方式', 'Group by'))
+              .fontSize(this.fs(12))
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.pal().textMuted)
+              .width('100%')
+              .padding({ left: 6, top: 4, bottom: 4 })
+            this.ViewOptionRow('group', 'workspace', '工作区', 'Workspace')
+            this.ViewOptionRow('group', 'tree', '工作区树', 'Workspace Tree')
+            this.ViewOptionRow('group', 'flat', '单一列表', 'In one list')
+            Text(this.t('排序方式', 'Order by'))
+              .fontSize(this.fs(12))
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.pal().textMuted)
+              .width('100%')
+              .padding({ left: 6, top: 12, bottom: 4 })
+            this.ViewOptionRow('sort', 'manual', '手动', 'Manual')
+            this.ViewOptionRow('sort', 'updated', '最近更新', 'Last updated')
+            Text(this.t('筛选对话', 'Filter sessions'))
+              .fontSize(this.fs(12))
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.pal().textMuted)
+              .width('100%')
+              .padding({ left: 6, top: 12, bottom: 4 })
+            this.ViewOptionRow('filter', 'hideArchived', '隐藏已归档', 'Hide archived')
+            this.ViewOptionRow('filter', 'showArchived', '全部对话（含已归档）', 'All conversations (show archived)')
+            this.ViewOptionRow('filter', 'onlyArchived', '仅已归档', 'Archived only')
+          }
+          .width('100%')
+        }
+        .width('100%')
+        .constraintSize({ maxHeight: 380 })
+        .scrollBar(BarState.Off)
+      }
+      .width('100%')
+      .constraintSize({ maxWidth: 620 })
+      .padding({ left: 18, right: 18, top: 18, bottom: 24 })
+      .backgroundColor(this.pal().settingsBg)
+      .borderRadius({ topLeft: 26, topRight: 26 })
+    }
+    .width('100%')
+    .height('100%')
+  }
+
+  @Builder
   WorkspaceSheet() {
     Stack({ alignContent: Alignment.Bottom }) {
       Column()
@@ -2378,6 +3025,9 @@ struct Index {
               .borderRadius(14)
               .onClick(() => {
                 this.selectedWorkspaceId = workspace.id
+                if (this.currentPage === 'chat' && this.activeSessionId.length === 0) {
+                  this.activeWorkspaceId = workspace.id
+                }
                 this.showWorkspaceSheet = false
                 this.errorBanner = ''
               })
@@ -2416,7 +3066,7 @@ struct Index {
         (this.online ? this.t('在线', 'Online') : this.t('离线', 'Offline'))
     }
     if (kind === 'version') {
-      return '0.2.0-alpha.1'
+      return '0.2.0-alpha.2'
     }
     return ''
   }
