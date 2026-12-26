@@ -72,6 +72,15 @@ export interface SessionListRow {
   pinned: boolean
 }
 
+export interface SessionActionResponse {
+  ok?: boolean
+  action?: string
+  processedSessionIds?: string[]
+  archivedSessionIds?: string[]
+  pinnedSessionIds?: string[]
+  error?: ApiError
+}
+
 export interface DeviceListResponse {
   ok?: boolean
   currentDeviceId?: string

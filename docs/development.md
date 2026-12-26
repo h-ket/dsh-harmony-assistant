@@ -12,10 +12,12 @@
 | Node 测试运行器 | Node 内置 `node:test` |
 | App 目标 | targetSdkVersion `6.1.1(24)`，compatibleSdkVersion `5.0.0(12)`，设备实测 API 26 |
 
-2026-12-26 真机验证设备：HarmonyOS API 26 平板（型号与设备序列号不记录）。
-通过 `hdc install -r entry-default-signed.hap` 安装并完成了对话、共享偏好和视图选项验证；
-当前真机证据与遗留限制见 [verification-v0.2.0-alpha.2.md](verification-v0.2.0-alpha.2.md)；
-历史记录见 [v0.2.0-alpha.1](verification-v0.2.0-alpha.1.md) 与
+2026-12-26～27 真机验证设备：HarmonyOS API 26 平板（型号、设备序列号、局域网地址与本机
+路径均不记录）。通过 `hdc install -r entry-default-signed.hap` 安装，完成了对话、共享偏好、
+视图选项、Markdown、长按拖拽和多选批量操作验证；当前真机证据与遗留限制见
+[verification-v0.2.0-alpha.3.md](verification-v0.2.0-alpha.3.md)；历史记录见
+[v0.2.0-alpha.2](verification-v0.2.0-alpha.2.md)、
+[v0.2.0-alpha.1](verification-v0.2.0-alpha.1.md) 与
 [v0.1.0](verification-v0.1.0.md)。
 
 ## 网关开发
@@ -85,9 +87,12 @@ hdc -t <设备序列号> shell aa start -a EntryAbility -b com.dshharmonyassista
 | `gateway/src/gateway.js` | HTTP API、管理员页、流生命周期 |
 | `gateway/src/store.js` | 配对码、设备令牌哈希、持久化 |
 | `app/.../models/Models.ets` | REST/流类型与 UI 视图项映射 |
-| `app/.../service/GatewayClient.ets` | REST 客户端、URL 归一化 |
+| `app/.../service/GatewayClient.ets` | REST 客户端、GatewayError、URL 归一化 |
 | `app/.../service/LocalStore.ets` | Preferences 保存服务器地址/令牌/设备名 |
 | `app/.../pages/Index.ets` | 全部页面、流式解析、状态管理、选图上传 |
+| `app/.../ui/Markdown.ets` | 无依赖 Markdown 解析（块与行内安全片段） |
+| `app/.../ui/DesignSystem.ets` | 主题 palette 与字体档位 |
+| `app/.../ui/I18n.ets` | 中/英与六种额外语言的界面词典 |
 | `app/.../entryability/EntryAbility.ets` | 入口 Ability |
 
 ## 调试建议

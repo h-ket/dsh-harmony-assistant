@@ -88,14 +88,16 @@ async function setup(options = {}) {
   const mobilePath = path.join(temp, 'mobile-chat')
   const stateDir = path.join(temp, 'state')
   const workspace = { id: 'ws-mobile', title: '移动对话', path: mobilePath, sessionIds: ['session-existing'] }
-  const calls = { prompt: [], cancel: [], create: [] }
+  const calls = { prompt: [], cancel: [], create: [], sessionActions: [] }
   const followRequests = []
   const controller = {
     async list() {
       return {
         items: [
           {
-            sessionId: 'session-existing', updatedAt: 500, running: false, blank: false,
+            sessionId: 'session-existing', updatedAt: 500,
+            running: Array.isArray(options.runningSessionIds) && options.runningSessionIds.includes('session-existing'),
+            blank: false,
             agentAvailable: true, cwd: mobilePath, projections: { kind: 'sequenced', asOfSeq: 3, values: { title: '旧会话' } },
           },
           { sessionId: 'session-blank', updatedAt: 600, running: false, blank: true, agentAvailable: true },
@@ -130,6 +132,8 @@ async function setup(options = {}) {
       await new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }))
     },
   }
+  let archivedIds = [...(options.archivedSessionIds || [])]
+  let pinnedIds = [...(options.pinnedSessionIds || [])]
   const registry = {
     list: () => [workspace],
     async create(dir, title) {
@@ -137,8 +141,29 @@ async function setup(options = {}) {
       workspace.title = title
       return workspace
     },
-    ...(options.archivedSessionIds ? { archivedSessionIds: options.archivedSessionIds } : {}),
-    ...(options.pinnedSessionIds ? { pinnedSessionIds: options.pinnedSessionIds } : {}),
+    get archivedSessionIds() {
+      return archivedIds
+    },
+    get pinnedSessionIds() {
+      return pinnedIds
+    },
+    async pinSession(sessionId) {
+      calls.sessionActions.push({ action: 'pin', sessionId })
+      pinnedIds = [sessionId, ...pinnedIds.filter(id => id !== sessionId)]
+    },
+    async unpinSession(sessionId) {
+      calls.sessionActions.push({ action: 'unpin', sessionId })
+      pinnedIds = pinnedIds.filter(id => id !== sessionId)
+    },
+    async archiveSession(sessionId) {
+      calls.sessionActions.push({ action: 'archive', sessionId })
+      if (!archivedIds.includes(sessionId)) archivedIds = [...archivedIds, sessionId]
+      pinnedIds = pinnedIds.filter(id => id !== sessionId)
+    },
+    async unarchiveSession(sessionId) {
+      calls.sessionActions.push({ action: 'unarchive', sessionId })
+      archivedIds = archivedIds.filter(id => id !== sessionId)
+    },
   }
   const fakeSettings = options.noSettings ? null : createFakeSettings(options)
   const ctx = { sessionController: controller, workspaceRegistry: registry }
@@ -513,6 +538,94 @@ test('bootstrap exposes workspace parent ids and the authoritative archived/pinn
     const sessions = await (await fetch(url(gateway, '/v1/sessions'), { headers })).json()
     assert.deepEqual(sessions.archivedSessionIds, ['session-existing'])
     assert.deepEqual(sessions.pinnedSessionIds, ['session-existing'])
+  } finally {
+    await gateway.stop()
+    await rm(temp, { recursive: true, force: true })
+  }
+})
+
+test('session actions pin, archive, unarchive and unpin with updated workspace lists', async () => {
+  const { gateway, temp, calls } = await setup()
+  try {
+    const headers = await pairHeaders(gateway)
+    const action = async (name, sessionIds) => {
+      const response = await fetch(url(gateway, '/v1/sessions/actions'), {
+        method: 'POST',
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: name, sessionIds }),
+      })
+      return { status: response.status, body: await response.json() }
+    }
+
+    let result = await action('pin', ['session-existing'])
+    assert.equal(result.status, 200)
+    assert.deepEqual(result.body.pinnedSessionIds, ['session-existing'])
+    assert.deepEqual(result.body.archivedSessionIds, [])
+    assert.deepEqual(result.body.processedSessionIds, ['session-existing'])
+
+    result = await action('pin', ['session-existing'])
+    assert.equal(result.status, 200)
+    assert.equal(calls.sessionActions.length, 1)
+
+    result = await action('archive', ['session-existing'])
+    assert.equal(result.status, 200)
+    assert.deepEqual(result.body.archivedSessionIds, ['session-existing'])
+    assert.deepEqual(result.body.pinnedSessionIds, [])
+
+    result = await action('unarchive', ['session-existing', 'session-not-visible'])
+    assert.equal(result.status, 200)
+    assert.deepEqual(result.body.archivedSessionIds, [])
+    assert.deepEqual(result.body.processedSessionIds, ['session-existing', 'session-not-visible'])
+
+    result = await action('unpin', ['session-existing'])
+    assert.equal(result.status, 200)
+    assert.deepEqual(result.body.pinnedSessionIds, [])
+    assert.deepEqual(calls.sessionActions.map(call => call.action), ['pin', 'archive', 'unarchive'])
+  } finally {
+    await gateway.stop()
+    await rm(temp, { recursive: true, force: true })
+  }
+})
+
+test('archiving a running session is rejected before any workspace mutation', async () => {
+  const { gateway, temp, calls } = await setup({ runningSessionIds: ['session-existing'] })
+  try {
+    const headers = await pairHeaders(gateway)
+    const response = await fetch(url(gateway, '/v1/sessions/actions'), {
+      method: 'POST',
+      headers: { ...headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'archive', sessionIds: ['session-existing'] }),
+    })
+    assert.equal(response.status, 409)
+    const body = await response.json()
+    assert.equal(body.error.code, 'workspace/session-active')
+    assert.equal(calls.sessionActions.length, 0)
+    assert.deepEqual(gateway.workspaceLists().archivedSessionIds, [])
+  } finally {
+    await gateway.stop()
+    await rm(temp, { recursive: true, force: true })
+  }
+})
+
+test('session actions validate action, ids, archived pinning and unknown sessions', async () => {
+  const { gateway, temp, calls } = await setup({ archivedSessionIds: ['session-existing'] })
+  try {
+    const headers = await pairHeaders(gateway)
+    const post = async body => {
+      const response = await fetch(url(gateway, '/v1/sessions/actions'), {
+        method: 'POST',
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+      return { status: response.status, body: await response.json() }
+    }
+    assert.equal((await post({ action: 'delete', sessionIds: ['session-existing'] })).status, 400)
+    assert.equal((await post({ action: 'pin', sessionIds: [] })).status, 400)
+    const archivedPin = await post({ action: 'pin', sessionIds: ['session-existing'] })
+    assert.equal(archivedPin.status, 409)
+    assert.equal(archivedPin.body.error.code, 'sessions/archived')
+    assert.equal((await post({ action: 'archive', sessionIds: ['session-missing'] })).status, 404)
+    assert.equal(calls.sessionActions.length, 0)
   } finally {
     await gateway.stop()
     await rm(temp, { recursive: true, force: true })

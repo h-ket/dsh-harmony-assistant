@@ -378,6 +378,9 @@ export class HarmonyGateway {
       }
       throw new HttpError(405, 'gateway/method', '不支持的请求方法')
     }
+    if (parts[1] === 'sessions' && parts[2] === 'actions' && parts.length === 3 && method === 'POST') {
+      return this.handleSessionActions(req, res)
+    }
     if (parts[1] === 'sessions' && parts.length >= 3) {
       const sessionId = parts[2]
       if (parts[3] === 'prompts' && parts.length === 4 && method === 'POST') {
@@ -668,6 +671,94 @@ export class HarmonyGateway {
     }
     rows.sort((a, b) => b.updatedAt - a.updatedAt)
     return rows
+  }
+
+  async handleSessionActions(req, res) {
+    const body = await this.readJson(req)
+    const action = body && typeof body.action === 'string' ? body.action : ''
+    const methods = {
+      pin: 'pinSession',
+      unpin: 'unpinSession',
+      archive: 'archiveSession',
+      unarchive: 'unarchiveSession',
+    }
+    const method = methods[action]
+    if (!method) throw new HttpError(400, 'sessions/action-invalid', '不支持的会话操作')
+    const inputIds = body && Array.isArray(body.sessionIds) ? body.sessionIds : []
+    const sessionIds = []
+    for (const rawId of inputIds) {
+      if (typeof rawId !== 'string' || rawId.length === 0) {
+        throw new HttpError(400, 'sessions/id-invalid', '会话 id 无效')
+      }
+      if (!sessionIds.includes(rawId)) sessionIds.push(rawId)
+    }
+    if (sessionIds.length === 0) throw new HttpError(400, 'sessions/ids-required', '请选择对话')
+    if (sessionIds.length > 500) throw new HttpError(400, 'sessions/ids-limit', '一次最多操作 500 个对话')
+    const registry = this.ctx.workspaceRegistry
+    if (!registry || typeof registry[method] !== 'function') {
+      throw new HttpError(503, 'sessions/actions-unavailable', 'DSH 暂不支持该会话操作')
+    }
+    const lists = this.workspaceLists()
+    const archived = new Set(lists.archivedSessionIds)
+    const pinned = new Set(lists.pinnedSessionIds)
+    if (action === 'pin' || action === 'archive') {
+      const rows = await this.listSessions()
+      const visible = new Set(rows.map(session => session.id))
+      if (action === 'pin') {
+        for (const sessionId of sessionIds) {
+          if (archived.has(sessionId)) {
+            throw new HttpError(409, 'sessions/archived', '已归档的对话不能置顶，请先取消归档')
+          }
+          if (!visible.has(sessionId) && !pinned.has(sessionId)) {
+            throw new HttpError(404, 'sessions/not-found', '对话不存在')
+          }
+        }
+      } else {
+        for (const sessionId of sessionIds) {
+          if (archived.has(sessionId)) continue
+          const row = rows.find(session => session.id === sessionId)
+          if (!row) throw new HttpError(404, 'sessions/not-found', '对话不存在')
+          if (row.running) {
+            throw new HttpError(409, 'workspace/session-active', '进行中的对话不能归档，请先停止生成')
+          }
+        }
+      }
+    }
+    const processed = []
+    try {
+      for (const sessionId of sessionIds) {
+        if (action === 'pin' && pinned.has(sessionId)) {
+          processed.push(sessionId)
+          continue
+        }
+        if (action === 'unpin' && !pinned.has(sessionId)) {
+          processed.push(sessionId)
+          continue
+        }
+        if (action === 'archive' && archived.has(sessionId)) {
+          processed.push(sessionId)
+          continue
+        }
+        if (action === 'unarchive' && !archived.has(sessionId)) {
+          processed.push(sessionId)
+          continue
+        }
+        await registry[method](sessionId)
+        processed.push(sessionId)
+      }
+    } catch (error) {
+      const code = typeof error?.code === 'string' && error.code ? error.code : 'sessions/action-failed'
+      const status = code === 'workspace/session-active' ? 409 : 400
+      throw new HttpError(status, code, error?.message || '会话操作失败')
+    }
+    const after = this.workspaceLists()
+    return this.sendJson(res, 200, {
+      ok: true,
+      action,
+      processedSessionIds: processed,
+      archivedSessionIds: after.archivedSessionIds,
+      pinnedSessionIds: after.pinnedSessionIds,
+    })
   }
 
   async handleCreateSession(res, body) {

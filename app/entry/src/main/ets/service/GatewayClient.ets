@@ -11,8 +11,19 @@ import {
   PreferencesResponse,
   PromptImage,
   PromptResponse,
+  SessionActionResponse,
   SessionCreateResponse
 } from '../model/Models'
+
+export class GatewayError extends Error {
+  code: string
+
+  constructor(code: string, message: string) {
+    super(message)
+    this.name = 'GatewayError'
+    this.code = code
+  }
+}
 
 interface ErrorEnvelopeLike {
   ok?: boolean
@@ -38,6 +49,11 @@ interface SendPromptRequest {
 
 interface RevokeDeviceRequest {
   id: string
+}
+
+interface SessionActionRequest {
+  action: string
+  sessionIds: string[]
 }
 
 export function normalizeBaseUrl(input: string): string {
@@ -93,15 +109,19 @@ export class GatewayClient {
       let text: string = typeof resp.result === 'string' ? resp.result as string : JSON.stringify(resp.result)
       if (code < 200 || code >= 300) {
         let message: string = '请求失败（HTTP ' + code + '）'
+        let errorCode: string = 'gateway/request-failed'
         try {
           const parsed: ErrorEnvelopeLike = JSON.parse(text) as ErrorEnvelopeLike
           if (parsed.error && parsed.error.message) {
             message = parsed.error.message
           }
+          if (parsed.error && parsed.error.code) {
+            errorCode = parsed.error.code
+          }
         } catch (e) {
           // Keep the HTTP status fallback.
         }
-        throw new Error(message)
+        throw new GatewayError(errorCode, message)
       }
       return text
     } finally {
@@ -157,6 +177,19 @@ export class GatewayClient {
       '{}'
     )
     return JSON.parse(text) as CancelResponse
+  }
+
+  async updateSessionFlags(action: string, sessionIds: string[]): Promise<SessionActionResponse> {
+    const body: SessionActionRequest = {
+      action: action,
+      sessionIds: sessionIds
+    }
+    const text: string = await this.request(
+      '/v1/sessions/actions',
+      http.RequestMethod.POST,
+      JSON.stringify(body)
+    )
+    return JSON.parse(text) as SessionActionResponse
   }
 
   async revokeDevice(): Promise<void> {

@@ -13,7 +13,7 @@
 ### `GET /v1/health`（无需令牌）
 
 ```json
-{ "ok": true, "service": "dsh-harmony-assistant-gateway", "protocol": 1, "version": "0.2.0-alpha.2" }
+{ "ok": true, "service": "dsh-harmony-assistant-gateway", "protocol": 1, "version": "0.2.0-alpha.3" }
 ```
 
 ### `POST /v1/pair`（无需令牌）
@@ -28,7 +28,7 @@
   "protocol": 1,
   "token": "<只返回一次的随机设备令牌>",
   "device": { "id": "...", "name": "MatePad", "createdAt": 0 },
-  "server": { "name": "DSH", "version": "0.2.0-alpha.2" },
+  "server": { "name": "DSH", "version": "0.2.0-alpha.3" },
   "defaultWorkspaceId": "<移动对话工作区 id>"
 }
 ```
@@ -51,7 +51,7 @@
 {
   "ok": true,
   "protocol": 1,
-  "gateway": { "version": "0.2.0-alpha.2", "startedAt": 0 },
+  "gateway": { "version": "0.2.0-alpha.3", "startedAt": 0 },
   "device": { "id": "...", "name": "MatePad" },
   "defaultWorkspaceId": "ws-mobile",
   "workspaces": [
@@ -70,7 +70,8 @@
 按更新时间降序；App 根据视图筛选条件决定是否显示。`workspaces[].parentId` 仅在存在路径
 严格为其祖先的已注册工作区时出现（用于 `Workspace Tree` 分组），根工作区省略该字段。
 `archivedSessionIds` / `pinnedSessionIds` 直接来自 DSH `workspaceRegistry`，是客户端视图的
-唯一归档/置顶依据；归档会话在 App 中只读，恢复归档需在 DSH 操作。
+唯一归档/置顶依据；归档会话在 App 中只读，取消归档后才能打开。App 通过下面的
+`POST /v1/sessions/actions` 批量置顶/取消置顶或归档/取消归档。
 标题来自 DSH 的 `title` 投影；缺失时回退为“新对话”。
 
 `GET /v1/sessions` 同样返回 `sessions`、`archivedSessionIds` 和 `pinnedSessionIds`（支持
@@ -81,6 +82,37 @@
 请求：`{ "workspaceId": "ws-mobile" }`（省略则使用默认移动工作区）。
 调用 DSH `sessionController.create()`，返回 `{ "ok": true, "session": { ... } }`。
 不再传 `agentPreset`，由 DSH 使用自己的默认预设。
+
+### `POST /v1/sessions/actions`
+
+批量置顶/取消置顶或归档/取消归档。请求：
+
+```json
+{ "action": "pin", "sessionIds": ["session-a", "session-b"] }
+```
+
+- `action` 只能是 `pin`、`unpin`、`archive`、`unarchive`；`sessionIds` 为非空字符串数组，
+  网关去重，最多 500 个。
+- 动作委托 DSH `workspaceRegistry` 的 `pinSession`、`unpinSession`、`archiveSession`、
+  `unarchiveSession`；不修改模型、工具、权限或工作区归属。
+- 已归档的会话不能置顶（409 `sessions/archived`）；进行中的会话不能归档
+  （409 `workspace/session-active`，不会强制停止运行）；置顶/归档目标不存在或不可见时
+  返回 404 `sessions/not-found`。
+- 已处于目标状态的 id 视为成功且不重复调用；成功响应按 DSH 当前权威集合返回：
+
+```json
+{
+  "ok": true,
+  "action": "pin",
+  "processedSessionIds": ["session-a", "session-b"],
+  "archivedSessionIds": [],
+  "pinnedSessionIds": ["session-a", "session-b"]
+}
+```
+
+- 多 id 按顺序执行，不是跨 id 事务；中途调用失败时返回错误，客户端应重新读取
+  `/v1/bootstrap` 同步权威状态。`workspaceRegistry` 缺少对应方法时返回 503
+  `sessions/actions-unavailable`。
 
 ### `POST /v1/sessions/:id/prompts`
 
@@ -223,6 +255,10 @@
 | 401 | `gateway/unauthorized` | 缺少或无效设备令牌 |
 | 403 | `gateway/pair-denied` / `gateway/local-only` | 配对码错 / 非回环访问管理页 |
 | 404 | `gateway/not-found` / `workspace/not-found` | 路由或工作区不存在 |
+| 400 | `sessions/action-invalid` / `sessions/ids-required` / `sessions/id-invalid` / `sessions/ids-limit` | 会话批量操作参数不合法 |
+| 404 | `sessions/not-found` | 置顶/归档目标会话不存在或不可见 |
+| 409 | `sessions/archived` / `workspace/session-active` | 已归档会话不能置顶；进行中会话不能归档 |
+| 503 | `sessions/actions-unavailable` | `workspaceRegistry` 不支持对应动作 |
 | 413 | `gateway/body-too-large` | 请求体超过 64 MiB |
 | 429 | `gateway/rate-limited` | 配对失败次数过多 |
 | 400 | `preferences/bad-*` / `preferences/one-field` / `preferences/unknown-field` | 偏好请求不合法 |
@@ -235,4 +271,6 @@
 - 路径前缀 `/v1/` 和上述字段名为协议 v1 的公开面；
 - 新事件/新条目字段只做增量添加，App 必须忽略不认识的字段和帧类型；
 - 网关不认识的新插件事件被跳过，不会中断会话流；
+- `/v1/sessions/actions` 是 protocol 1 的新增路由；旧网关没有该路由时 App 只提示操作失败
+  并重新同步会话，原有打开、发送和流式路径不受影响；
 - 协议版本不匹配时 App 应当提示升级，而不是继续发送不理解的请求（当前首版 UI 假定 v1）。
