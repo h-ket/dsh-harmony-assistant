@@ -1932,8 +1932,8 @@ struct Index {
     return loose
   }
 
-  private isWorkspaceGroupExpanded(key: string): boolean {
-    return this.collapsedWorkspaceKeys.indexOf(key) < 0
+  private isWorkspaceGroupExpanded(key: string, collapsed: string[]): boolean {
+    return collapsed.indexOf(key) < 0
   }
 
   private toggleWorkspaceGroup(key: string): void {
@@ -1962,7 +1962,7 @@ struct Index {
   }
 
   private appendTreeRows(rows: SessionListRow[], parentId: string, depth: number,
-    sorted: SessionInfo[], visited: string[]): void {
+    sorted: SessionInfo[], visited: string[], collapsed: string[]): void {
     for (let i: number = 0; i < this.workspaces.length; i++) {
       const workspace: WorkspaceInfo = this.workspaces[i]
       if (visited.indexOf(workspace.id) >= 0 || this.workspaceParentId(workspace) !== parentId) {
@@ -1970,7 +1970,7 @@ struct Index {
       }
       visited.push(workspace.id)
       rows.push(this.workspaceListRow(workspace, depth))
-      if (!this.isWorkspaceGroupExpanded(workspace.id)) {
+      if (!this.isWorkspaceGroupExpanded('workspace:' + workspace.id, collapsed)) {
         continue
       }
       for (let j: number = 0; j < sorted.length; j++) {
@@ -1978,11 +1978,11 @@ struct Index {
           rows.push(this.sessionListRow(sorted[j], depth + 1))
         }
       }
-      this.appendTreeRows(rows, workspace.id, depth + 1, sorted, visited)
+      this.appendTreeRows(rows, workspace.id, depth + 1, sorted, visited, collapsed)
     }
   }
 
-  private sessionRows(): SessionListRow[] {
+  private sessionRows(collapsed: string[]): SessionListRow[] {
     const query: string = this.searching ? this.searchQuery.trim().toLowerCase() : ''
     const filtered: SessionInfo[] = []
     for (let i: number = 0; i < this.sessions.length; i++) {
@@ -2013,11 +2013,11 @@ struct Index {
       return rows
     }
     if (this.sessionGroupMode === 'tree') {
-      this.appendTreeRows(rows, '', 0, sorted, [])
+      this.appendTreeRows(rows, '', 0, sorted, [], collapsed)
       const loose: SessionInfo[] = this.looseSessions(sorted)
       if (loose.length > 0) {
         rows.push(this.ungroupedListRow(0))
-        if (this.isWorkspaceGroupExpanded('ungrouped')) {
+        if (this.isWorkspaceGroupExpanded('ungrouped', collapsed)) {
           for (let i: number = 0; i < loose.length; i++) {
             rows.push(this.sessionListRow(loose[i], 1))
           }
@@ -2034,7 +2034,7 @@ struct Index {
         }
       }
       rows.push(this.workspaceListRow(workspace, 0))
-      if (this.isWorkspaceGroupExpanded(workspace.id)) {
+      if (this.isWorkspaceGroupExpanded('workspace:' + workspace.id, collapsed)) {
         for (let j: number = 0; j < own.length; j++) {
           rows.push(this.sessionListRow(own[j], 1))
         }
@@ -2043,7 +2043,7 @@ struct Index {
     const loose: SessionInfo[] = this.looseSessions(sorted)
     if (loose.length > 0) {
       rows.push(this.ungroupedListRow(0))
-      if (this.isWorkspaceGroupExpanded('ungrouped')) {
+      if (this.isWorkspaceGroupExpanded('ungrouped', collapsed)) {
         for (let i: number = 0; i < loose.length; i++) {
           rows.push(this.sessionListRow(loose[i], 1))
         }
@@ -2052,12 +2052,12 @@ struct Index {
     return rows
   }
 
-  private sessionListKey(row: SessionListRow): string {
+  private sessionListKey(row: SessionListRow, collapsed: string[]): string {
     if (row.kind === 'session') {
       return row.key + ':' + this.sessionGroupMode
     }
     return row.key + ':' + this.sessionGroupMode + ':' +
-      (this.isWorkspaceGroupExpanded(row.key) ? '1' : '0')
+      (this.isWorkspaceGroupExpanded(row.key, collapsed) ? '1' : '0')
   }
 
   private viewOptionSelected(kind: string, value: string): boolean {
@@ -2132,7 +2132,7 @@ struct Index {
   }
 
   private rowAtDragIndex(index: number): SessionListRow | undefined {
-    const rows: SessionListRow[] = this.sessionRows()
+    const rows: SessionListRow[] = this.sessionRows(this.collapsedWorkspaceKeys)
     if (index < 0 || index >= rows.length) {
       return undefined
     }
@@ -2169,7 +2169,7 @@ struct Index {
     if (!this.dragReorderEnabled()) {
       return
     }
-    const rows: SessionListRow[] = this.sessionRows()
+    const rows: SessionListRow[] = this.sessionRows(this.collapsedWorkspaceKeys)
     if (fromIndex < 0 || fromIndex >= rows.length || toIndex < 0 || toIndex >= rows.length ||
       fromIndex === toIndex) {
       return
@@ -3533,7 +3533,8 @@ struct Index {
   SidebarGroupRow(row: SessionListRow) {
     Row() {
       Stack({ alignContent: Alignment.Center }) {
-        this.AppIcon(this.isWorkspaceGroupExpanded(row.key) ? 'folder_fill' : 'folder', 17, 'secondary')
+        this.AppIcon(this.isWorkspaceGroupExpanded(row.key, this.collapsedWorkspaceKeys)
+          ? 'folder_fill' : 'folder', 17, 'secondary')
       }
       .width(20)
       .height(28)
@@ -3615,7 +3616,7 @@ struct Index {
             .fill(this.pal().accent)
         }
       }
-      .width(18)
+      .width(24)
       .height(28)
 
       Stack({ alignContent: Alignment.Center }) {
@@ -3708,7 +3709,7 @@ struct Index {
       })
     }
     .width('100%')
-    .padding({ left: 10 + row.depth * 18, right: 6, top: 8, bottom: 8 })
+    .padding({ left: 10 + Math.max(0, row.depth - 1) * 18, right: 6, top: 8, bottom: 8 })
     .alignItems(VerticalAlign.Center)
     .borderRadius(14)
     .backgroundColor(this.editMode ? (this.sessionSelected(row.sessionId) ?
@@ -3791,10 +3792,10 @@ struct Index {
           .padding({ left: 16, right: 16, top: 4, bottom: 4 })
       }
 
-      if (this.sessionRows().length > 0) {
+      if (this.sessionRows(this.collapsedWorkspaceKeys).length > 0) {
         List() {
           if (this.dragReorderEnabled()) {
-            ForEach(this.sessionRows(), (row: SessionListRow) => {
+            ForEach(this.sessionRows(this.collapsedWorkspaceKeys), (row: SessionListRow) => {
               ListItem() {
                 if (row.kind === 'workspace' || row.kind === 'ungrouped') {
                   this.SidebarGroupRow(row)
@@ -3802,7 +3803,7 @@ struct Index {
                   this.SidebarSessionRow(row)
                 }
               }
-            }, (row: SessionListRow): string => this.sessionListKey(row))
+            }, (row: SessionListRow): string => this.sessionListKey(row, this.collapsedWorkspaceKeys))
               .onMove(
                 (from: number, to: number): void => {
                   this.handleManualDrag(from, to)
@@ -3820,7 +3821,7 @@ struct Index {
                 }
               )
           } else {
-            ForEach(this.sessionRows(), (row: SessionListRow) => {
+            ForEach(this.sessionRows(this.collapsedWorkspaceKeys), (row: SessionListRow) => {
               ListItem() {
                 if (row.kind === 'workspace' || row.kind === 'ungrouped') {
                   this.SidebarGroupRow(row)
@@ -3828,7 +3829,7 @@ struct Index {
                   this.SidebarSessionRow(row)
                 }
               }
-            }, (row: SessionListRow): string => this.sessionListKey(row))
+            }, (row: SessionListRow): string => this.sessionListKey(row, this.collapsedWorkspaceKeys))
           }
         }
         .width('100%')
