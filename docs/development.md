@@ -20,9 +20,10 @@
 [v0.2.0-alpha.1](verification-v0.2.0-alpha.1.md) 与
 [v0.1.0](verification-v0.1.0.md)。
 
-当前 App / 网关为 `0.5.0-alpha.1`。DSH 0.4 的适配过程与实测记录见
+当前 App 为 `0.5.0-alpha.2`，配套网关为 `0.5.0-alpha.1`。DSH 0.4 的适配过程与实测记录见
 [gateway-dsh-0.4.md](../gateway/docs/gateway-dsh-0.4.md)，v0.5 的图形化目录选择、工作区
-编辑、对话选项和图标验证见 [v0.5.0-alpha.1 验证记录](verification-v0.5.0-alpha.1.md)。
+编辑、对话选项和图标验证见 [v0.5.0-alpha.1 验证记录](verification-v0.5.0-alpha.1.md)；
+本次输入区与默认设置调整见 [v0.5.0-alpha.2 验证记录](verification-v0.5.0-alpha.2.md)。
 
 ## 网关开发
 

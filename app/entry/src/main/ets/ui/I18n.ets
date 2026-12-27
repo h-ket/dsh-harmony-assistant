@@ -337,7 +337,20 @@ const EXTRA_STRINGS: LocaleTables = {
     "Workspace name": "ワークスペース名",
     "Workspace saved": "ワークスペースを保存しました",
     "Workspace write": "ワークスペースへの書き込み",
-    "Read-only": "読み取り専用"
+    "Read-only": "読み取り専用",
+    "Conversation": "会話",
+    "New chat defaults": "新しいチャットの既定",
+    "Default workspace": "既定のワークスペース",
+    "Default preset mode": "既定のプリセットモード",
+    "Go": "移動",
+    "Could not save defaults: ": "既定を保存できませんでした：",
+    "App icon": "アプリアイコン",
+    "A bright, soft light-blue whale.": "明るく柔らかな水色のクジラ。",
+    "An icy-blue whale glowing against the deep sea.": "深海に浮かび上がるアイスブルーのクジラ。",
+    "Archive all conversations": "すべての会話をアーカイブ",
+    "Archive workspace": "ワークスペースをアーカイブ",
+    "Delete": "削除",
+    "Rename": "名前を変更"
   },
   es: {
     " hr ago": " h atrás",
@@ -621,7 +634,20 @@ const EXTRA_STRINGS: LocaleTables = {
     "Workspace name": "Nombre del espacio de trabajo",
     "Workspace saved": "Espacio de trabajo guardado",
     "Workspace write": "Escritura en el espacio de trabajo",
-    "Read-only": "Solo lectura"
+    "Read-only": "Solo lectura",
+    "Conversation": "Conversación",
+    "New chat defaults": "Valores predeterminados de nuevo chat",
+    "Default workspace": "Espacio de trabajo predeterminado",
+    "Default preset mode": "Modo preestablecido predeterminado",
+    "Go": "Ir",
+    "Could not save defaults: ": "No se pudieron guardar los valores predeterminados: ",
+    "App icon": "Icono de la aplicación",
+    "A bright, soft light-blue whale.": "Una ballena azul claro brillante y suave.",
+    "An icy-blue whale glowing against the deep sea.": "Una ballena azul hielo que brilla sobre el mar profundo.",
+    "Archive all conversations": "Archivar todas las conversaciones",
+    "Archive workspace": "Archivar espacio de trabajo",
+    "Delete": "Eliminar",
+    "Rename": "Cambiar nombre"
   },
   fr: {
     " hr ago": " h",
@@ -905,7 +931,20 @@ const EXTRA_STRINGS: LocaleTables = {
     "Workspace name": "Nom de l’espace de travail",
     "Workspace saved": "Espace de travail enregistré",
     "Workspace write": "Écriture dans l’espace de travail",
-    "Read-only": "Lecture seule"
+    "Read-only": "Lecture seule",
+    "Conversation": "Conversation",
+    "New chat defaults": "Valeurs par défaut des nouvelles conversations",
+    "Default workspace": "Espace de travail par défaut",
+    "Default preset mode": "Mode prédéfini par défaut",
+    "Go": "Aller",
+    "Could not save defaults: ": "Impossible d’enregistrer les valeurs par défaut : ",
+    "App icon": "Icône de l’application",
+    "A bright, soft light-blue whale.": "Une baleine bleu clair, lumineuse et douce.",
+    "An icy-blue whale glowing against the deep sea.": "Une baleine bleu glacier qui brille sur la mer profonde.",
+    "Archive all conversations": "Archiver toutes les conversations",
+    "Archive workspace": "Archiver l’espace de travail",
+    "Delete": "Supprimer",
+    "Rename": "Renommer"
   },
   de: {
     " hr ago": " Std.",
@@ -1189,7 +1228,20 @@ const EXTRA_STRINGS: LocaleTables = {
     "Workspace name": "Name des Arbeitsbereichs",
     "Workspace saved": "Arbeitsbereich gespeichert",
     "Workspace write": "Schreiben im Arbeitsbereich",
-    "Read-only": "Nur lesen"
+    "Read-only": "Nur lesen",
+    "Conversation": "Unterhaltung",
+    "New chat defaults": "Standardwerte für neue Chats",
+    "Default workspace": "Standardarbeitsbereich",
+    "Default preset mode": "Standard-Preset-Modus",
+    "Go": "Los",
+    "Could not save defaults: ": "Standardwerte konnten nicht gespeichert werden: ",
+    "App icon": "App-Symbol",
+    "A bright, soft light-blue whale.": "Ein heller, sanfter hellblauer Wal.",
+    "An icy-blue whale glowing against the deep sea.": "Ein eisblauer Wal, der vor dem tiefen Meer leuchtet.",
+    "Archive all conversations": "Alle Unterhaltungen archivieren",
+    "Archive workspace": "Arbeitsbereich archivieren",
+    "Delete": "Löschen",
+    "Rename": "Umbenennen"
   },
   ru: {
     " hr ago": " ч назад",
@@ -1473,7 +1525,20 @@ const EXTRA_STRINGS: LocaleTables = {
     "Workspace name": "Название рабочей области",
     "Workspace saved": "Рабочая область сохранена",
     "Workspace write": "Запись в рабочей области",
-    "Read-only": "Только чтение"
+    "Read-only": "Только чтение",
+    "Conversation": "Диалог",
+    "New chat defaults": "Настройки по умолчанию для новых чатов",
+    "Default workspace": "Рабочая область по умолчанию",
+    "Default preset mode": "Режим предустановки по умолчанию",
+    "Go": "Перейти",
+    "Could not save defaults: ": "Не удалось сохранить настройки по умолчанию: ",
+    "App icon": "Значок приложения",
+    "A bright, soft light-blue whale.": "Яркий, мягкий светло-голубой кит.",
+    "An icy-blue whale glowing against the deep sea.": "Ледяно-голубой кит, сияющий на фоне глубокого моря.",
+    "Archive all conversations": "Архивировать все диалоги",
+    "Archive workspace": "Архивировать рабочую область",
+    "Delete": "Удалить",
+    "Rename": "Переименовать"
   },
   pt: {
     " hr ago": " h atrás",
@@ -1757,7 +1822,20 @@ const EXTRA_STRINGS: LocaleTables = {
     "Workspace name": "Nome do espaço de trabalho",
     "Workspace saved": "Espaço de trabalho salvo",
     "Workspace write": "Gravação no espaço de trabalho",
-    "Read-only": "Somente leitura"
+    "Read-only": "Somente leitura",
+    "Conversation": "Conversa",
+    "New chat defaults": "Padrões de novo chat",
+    "Default workspace": "Espaço de trabalho padrão",
+    "Default preset mode": "Modo predefinido padrão",
+    "Go": "Ir",
+    "Could not save defaults: ": "Não foi possível salvar os padrões: ",
+    "App icon": "Ícone do aplicativo",
+    "A bright, soft light-blue whale.": "Uma baleia azul-clara brilhante e suave.",
+    "An icy-blue whale glowing against the deep sea.": "Uma baleia azul-gelo brilhando contra o mar profundo.",
+    "Archive all conversations": "Arquivar todas as conversas",
+    "Archive workspace": "Arquivar espaço de trabalho",
+    "Delete": "Excluir",
+    "Rename": "Renomear"
   }
 }
 
