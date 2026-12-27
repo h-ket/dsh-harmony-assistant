@@ -15,9 +15,16 @@ export interface WorkspaceInfo {
   id: string
   title: string
   path: string
+  paths?: string[]
   isDefault?: boolean
   sessionIds?: string[]
   parentId?: string
+}
+
+export interface ModelSelection {
+  provider: string
+  model: string
+  reasoningEffort?: string
 }
 
 export interface SessionInfo {
@@ -27,6 +34,126 @@ export interface SessionInfo {
   running: boolean
   updatedAt: number
   preset?: string
+  model?: ModelSelection
+  permission?: string
+  presetSelectable?: boolean
+}
+
+export interface DirectoryEntry {
+  name: string
+  path: string
+}
+
+export interface DirectoryRoot {
+  kind: string
+  name: string
+  path: string
+}
+
+export interface DirectoryListingResponse {
+  ok?: boolean
+  path?: string
+  parent?: string | null
+  roots?: DirectoryRoot[]
+  entries?: DirectoryEntry[]
+  total?: number
+  truncated?: boolean
+  error?: ApiError
+}
+
+export interface AgentPresetOption {
+  id: string
+  name: string
+  description?: string
+  isDefault?: boolean
+  available?: boolean
+}
+
+export interface AgentPresetCatalog {
+  available?: boolean
+  items?: AgentPresetOption[]
+}
+
+export interface PermissionOption {
+  value: string
+  name: string
+  description?: string
+}
+
+export interface PermissionCatalogInfo {
+  available?: boolean
+  options?: PermissionOption[]
+  defaultPreset?: string
+}
+
+export interface ModelReasoningEffort {
+  id: string
+  name: string
+  description?: string
+}
+
+export interface ModelReasoning {
+  efforts?: ModelReasoningEffort[]
+  defaultEffort?: string
+}
+
+export interface ModelCatalogModel {
+  id: string
+  name: string
+  description?: string
+  reasoning?: ModelReasoning
+  badge?: string
+}
+
+export interface ModelProviderGroup {
+  id: string
+  name: string
+  models?: ModelCatalogModel[]
+}
+
+export interface ModelCatalogFailure {
+  id: string
+  name: string
+  message?: string
+}
+
+export interface ModelCatalogInfo {
+  available?: boolean
+  default?: ModelSelection | null
+  groups?: ModelProviderGroup[]
+  failures?: ModelCatalogFailure[]
+}
+
+export interface ConversationOptionsResponse {
+  ok?: boolean
+  defaultWorkspaceId?: string
+  presets?: AgentPresetCatalog
+  permissions?: PermissionCatalogInfo
+  models?: ModelCatalogInfo
+  error?: ApiError
+}
+
+export interface WorkspaceEditResponse {
+  ok?: boolean
+  workspaceId?: string
+  title?: string
+  path?: string
+  paths?: string[]
+  error?: ApiError
+}
+
+export interface SessionModelResponse {
+  ok?: boolean
+  sessionId?: string
+  model?: ModelSelection
+  error?: ApiError
+}
+
+export interface SessionPermissionResponse {
+  ok?: boolean
+  sessionId?: string
+  permission?: string
+  error?: ApiError
 }
 
 export interface DeviceInfo {

@@ -20,8 +20,9 @@
 [v0.2.0-alpha.1](verification-v0.2.0-alpha.1.md) 与
 [v0.1.0](verification-v0.1.0.md)。
 
-当前 App / 网关为 `0.4.0-alpha.1`。DSH 0.4 的适配过程与实测记录见
-[gateway-dsh-0.4.md](../gateway/docs/gateway-dsh-0.4.md)。
+当前 App / 网关为 `0.5.0-alpha.1`。DSH 0.4 的适配过程与实测记录见
+[gateway-dsh-0.4.md](../gateway/docs/gateway-dsh-0.4.md)，v0.5 的图形化目录选择、工作区
+编辑、对话选项和图标验证见 [v0.5.0-alpha.1 验证记录](verification-v0.5.0-alpha.1.md)。
 
 ## 网关开发
 
@@ -78,6 +79,8 @@ hdc -t <设备序列号> shell aa start -a EntryAbility -b com.dshharmonyassista
 ### App 配置注意
 
 - `module.json5` 只申请 `ohos.permission.INTERNET` 与系统 Photo Picker，无需存储权限。
+- 应用图标在 `AppScope/app.json5` 声明 `alternateIcons`（Light/Dark），运行时切换使用
+  API 26 的 `bundleManager.setAlternateIcon`；资源与验证方式见 [应用图标](app-icon.md)。
 - `resources/base/profile/network_config.json` 允许明文 HTTP（首版局域网 `http://` 必需）。
 - `bundleName` 为开发期占位 `com.dshharmonyassistant.app`，正式发布前请按你拥有的域名调整。
 - 不在工程内保存任何签名证书；`.gitignore` 已排除 p12/p7b/cer/csr 和本地 `build-profile.json5`。

@@ -9,6 +9,12 @@
 - 列出 DSH 工作区，并可为指定工作区新建会话；
 - 按电脑上已存在的目录添加 DSH 工作区（`POST /v1/workspaces` → `workspaceRegistry.create`，
   可选标题，标题留空时由 DSH 取目录名；重复目录返回已有工作区）；
+- 为工作区选择提供只读文件夹浏览（`GET /v1/fs/directories`）：只返回绝对目录路径与
+  子文件夹名，不读取文件内容；`POST /v1/workspaces/:id/edit` 可同时更新名称与有序目录
+  列表，默认移动工作区的主文件夹固定；
+- 读取 DSH 的 Agent 预设、权限预设与模型目录（`GET /v1/options`）；新建会话可指定
+  工作区、预设、模型和权限；已有会话可切换模型
+  （`POST /v1/sessions/:id/model`）和权限（`POST /v1/sessions/:id/permission`）；
 - 返回工作区父子关系，以及 DSH `workspaceRegistry` 中权威的归档/置顶会话 id，
   供 App 的 Workspace Tree、Filter sessions 和置顶排序使用；
 - 提供白名单批量操作 `POST /v1/sessions/actions`（`pin` / `unpin` / `archive` / `unarchive`），
@@ -28,7 +34,8 @@
   把插件配置里的 `host` 改为 `127.0.0.1`；
 - 配对页只在本机回环地址可打开：`http://127.0.0.1:17890/`；
 - App 内断开连接会调用 `POST /v1/device/revoke` 撤销该设备令牌；电脑端管理页也可撤销；
-- 不暴露 DSH Web UI、插件管理、终端、文件浏览器或任意工具调用入口；
+- 不暴露 DSH Web UI、插件管理、终端、文件内容读取、任意文件入口或工具调用入口；
+  文件夹浏览只服务于工作区目录选择，不返回文件内容，也不提供文件写删；
 - 会话操作只允许上述四种动作与最多 500 个去重会话 id；无法访问对应注册表方法时明确报错，
   客户端重新读取 bootstrap 同步状态；多 id 操作不是跨会话事务；
 - 不把通用设置接口透给移动端；偏好写入只允许语言和外观两个值，并校验 revision；
@@ -37,7 +44,7 @@
 
 ## DSH 版本
 
-- 网关 `0.4.0-alpha.1` 声明 `engines.dsh: ^0.4.0-rc.1`，在 DSH `0.4.0-rc.1` 上实测加载；
+- 网关 `0.5.0-alpha.1` 声明 `engines.dsh: ^0.4.0-rc.1`，在 DSH `0.4.0-rc.1` 上实测加载；
 - 工作区目录读取默认环境主目录，会话归属只按 `workspace.sessionIds` 记账，工作区标题
   允许重复（DSH 0.4 语义）；
 - 永久删除会话使用 DSH 0.4 核心的 `workspaceRegistry.deleteSession`（安装

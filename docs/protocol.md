@@ -13,7 +13,7 @@
 ### `GET /v1/health`（无需令牌）
 
 ```json
-{ "ok": true, "service": "dsh-harmony-assistant-gateway", "protocol": 1, "version": "0.4.0-alpha.1" }
+{ "ok": true, "service": "dsh-harmony-assistant-gateway", "protocol": 1, "version": "0.5.0-alpha.1" }
 ```
 
 ### `POST /v1/pair`（无需令牌）
@@ -28,7 +28,7 @@
   "protocol": 1,
   "token": "<只返回一次的随机设备令牌>",
   "device": { "id": "...", "name": "MatePad", "createdAt": 0 },
-  "server": { "name": "DSH", "version": "0.4.0-alpha.1" },
+  "server": { "name": "DSH", "version": "0.5.0-alpha.1" },
   "defaultWorkspaceId": "<移动对话工作区 id>"
 }
 ```
@@ -51,15 +51,15 @@
 {
   "ok": true,
   "protocol": 1,
-  "gateway": { "version": "0.4.0-alpha.1", "startedAt": 0 },
+  "gateway": { "version": "0.5.0-alpha.1", "startedAt": 0 },
   "device": { "id": "...", "name": "MatePad" },
   "defaultWorkspaceId": "ws-mobile",
   "workspaces": [
-    { "id": "ws-mobile", "title": "移动对话", "path": "C:\\...\\DSH\\mobile-chat", "isDefault": true, "sessionIds": ["..."] },
+    { "id": "ws-mobile", "title": "移动对话", "path": "C:\\...\\DSH\\mobile-chat", "paths": ["C:\\...\\DSH\\mobile-chat"], "isDefault": true, "sessionIds": ["..."] },
     { "id": "ws-child", "title": "子目录", "path": "C:\\...\\DSH\\mobile-chat\\notes", "parentId": "ws-mobile", "sessionIds": [] }
   ],
   "sessions": [
-    { "id": "session-...", "title": "标题", "workspaceId": "ws-mobile", "running": false, "updatedAt": 0 }
+    { "id": "session-...", "title": "标题", "workspaceId": "ws-mobile", "running": false, "updatedAt": 0, "preset": "standard", "model": { "provider": "...", "model": "...", "reasoningEffort": "max" }, "permission": "workspace-write" }
   ],
   "archivedSessionIds": ["session-old"],
   "pinnedSessionIds": []
@@ -67,7 +67,8 @@
 ```
 
 `workspaces[].path` 在 DSH 0.4 中读取自工作区默认环境的主目录（`workspaceRegistry.environments.mainDirectory(workspace.defaultEnvironmentId)`），
-而不是旧版的 `Workspace.path`。会话是否属于工作区只看 `workspace.sessionIds` 的记账，
+`workspaces[].paths` 是同一默认环境按顺序排列的全部目录资源（第一个仍是主目录）；
+两者都不是旧版的 `Workspace.path`。会话是否属于工作区只看 `workspace.sessionIds` 的记账，
 不再按会话的 `cwd` 推断；没有记账的会话显示为未分组。工作区凭据以 `workspaceId` 为准，
 DSH 0.4 起不同工作区允许同名。
 
@@ -82,6 +83,9 @@ DSH 0.4 起不同工作区允许同名。
 唯一归档/置顶依据；归档会话在 App 中只读，取消归档后才能打开。App 通过下面的
 `POST /v1/sessions/actions` 批量置顶/取消置顶或归档/取消归档。
 标题来自 DSH 的 `title` 投影；缺失时回退为“新对话”。
+`sessions[].preset` / `model` / `permission` 来自 DSH 会话投影（Agent 预设、模型选择、
+`permissions` 当前值）；已开始的会话或投影尚未给出模型时字段可省略。App 用这组字段显示
+当前选项，并通过下面具名接口或 `/v1/options` 读取完整可选目录。
 
 归档工作区的过滤读取自可选 `@michengai/dsh-archive-manager` overlay 的
 `archivedWorkspacesReadOnly()`；未安装该插件时按“没有归档工作区”处理。工作区删除仍由
@@ -90,11 +94,86 @@ DSH 核心 `workspaceRegistry.delete` 完成（见下文）。
 `GET /v1/sessions` 同样返回 `sessions`、`archivedSessionIds` 和 `pinnedSessionIds`（支持
 现有 `workspaceId` 查询参数）。
 
+### `GET /v1/options`
+
+返回当前 DSH 进程可用的对话选项目录；需要设备令牌：
+
+```json
+{
+  "ok": true,
+  "defaultWorkspaceId": "ws-mobile",
+  "presets": {
+    "available": true,
+    "items": [
+      { "id": "standard", "name": "standard", "description": "", "isDefault": true, "available": true }
+    ]
+  },
+  "permissions": {
+    "available": true,
+    "options": [{ "value": "workspace-write", "name": "workspace-write", "description": "..." }],
+    "defaultPreset": "workspace-write"
+  },
+  "models": {
+    "available": true,
+    "default": { "provider": "deepseek", "model": "deepseek-flash" },
+    "groups": [
+      { "id": "deepseek", "name": "DeepSeek", "models": [
+        { "id": "deepseek-flash", "name": "DeepSeek-V4.1-Flash", "reasoning": { "efforts": [], "defaultEffort": "high" } }
+      ] }
+    ],
+    "failures": []
+  }
+}
+```
+
+- `presets` 通过 `ctx.agentPresets` 的 roster 生成，`isDefault` 标记 DSH 默认项，`broken`
+  的定义不可选（`available: false`）；
+- `permissions` 调用 `permissionPresets.catalog()`，`options[].value` 是切换时使用的值，
+  `defaultPreset` 是 DSH 对后续会话的默认；`custom` 只作为当前值展示，不能选择；
+- `models` 调用 `modelController.catalog()`，保留 DSH 的默认模型、reasoning effort 和
+  分组信息；服务不可用或读取失败时对应 `available` 为 `false`，不会臆造选项。
+
 ### `POST /v1/sessions`
 
-请求：`{ "workspaceId": "ws-mobile" }`（省略则使用默认移动工作区）。
-调用 DSH `sessionController.create()`，返回 `{ "ok": true, "session": { ... } }`。
-不再传 `agentPreset`，由 DSH 使用自己的默认预设。
+请求示例：
+
+```json
+{
+  "workspaceId": "ws-mobile",
+  "agentPreset": "standard",
+  "model": { "provider": "deepseek", "model": "deepseek-flash", "reasoningEffort": "high" },
+  "permission": "workspace-write"
+}
+```
+
+- `workspaceId` 省略时使用网关的默认移动对话工作区；所有字段先按 `/v1/options` 的当前
+  目录校验，未知/损坏/已下线的预设、模型、思考强度或权限返回 400
+  `sessions/preset-invalid` / `sessions/model-invalid` / `sessions/permission-invalid`；
+- 调用 DSH `sessionController.create({ workspaceId, agentPreset? })`，返回 `session.id`；
+- 若有 `permission`，通过 `permissionPresets.setPreset({ sessionId, preset })` 写入新建
+  会话；若有 `model`，通过 `sessionController.selectModel({ sessionId, ...selection })`
+  写入（model 选择遵守 DSH 官方 API，会在后台更新 DSH 默认模型）；
+- 选项应用失败时尝试删除刚创建的空会话并返回 400 `sessions/options-failed`；DSH 服务
+  缺失时返回相应的 503 错误；
+- 成功返回 `{ "ok": true, "session": { ... } }`。响应中带 `preset`，以及已应用的
+  `model`、`permission`；未指定的字段由 DSH 默认值决定。
+
+### `POST /v1/sessions/:id/model`
+
+请求为 `{ "provider": "...", "model": "...", "reasoningEffort": "..." }`（effort 可省略）。
+仅允许对当前可见的非归档会话调用；委托 DSH `sessionController.selectModel()`，返回
+`{ "ok": true, "sessionId": "...", "model": { ... } }`。模型不可用时返回 400
+`sessions/model-invalid`，DSH 不支持时返回 503 `sessions/models-unavailable`。
+
+### `POST /v1/sessions/:id/permission`
+
+请求 `{ "preset": "read-only" }`；值必须来自当前权限目录。委托 DSH
+`permissionPresets.setPreset()`，返回 `{ "ok": true, "sessionId": "...", "permission": "..." }`。
+若会话尚未物化（进程中没有 live Session），网关会先通过 `agents.resolveAgent()` 使其
+可用再重试；仍无法切换时返回 409 `sessions/permission-not-live`，要求在 App 先打开对话。
+未知值返回 400 `sessions/permission-invalid`；服务不可用返回 503
+`sessions/permissions-unavailable`。危险预设的二次确认由 App 执行，网关不把确认状态
+保存在服务器上。
 
 ### `POST /v1/sessions/actions`
 
@@ -149,8 +228,37 @@ Archive Manager 1.12.2+ 时由其兼容 overlay 接管清理。它清理由 DSH 
 ### 工作区管理
 
 所有工作区动作都直接委托 DSH 注册表；成功响应均含 `ok: true`。`id` 不存在时返回 404
-`workspace/not-found`。默认的“移动对话”工作区可重命名，但归档与删除返回 409
-`workspace/default-protected`，保护 App 的新对话默认落点。
+`workspace/not-found`。默认的“移动对话”工作区可编辑名称与追加/移除附加文件夹，但归档
+与删除返回 409 `workspace/default-protected`，其环境主文件夹也固定；保护 App 的新对话
+默认落点。
+
+#### `GET /v1/fs/directories`
+
+供 App 的文件夹浏览器选择工作区目录。查询参数 `path` 是电脑上的绝对目录路径；省略或为空
+时打开用户主目录。响应示例：
+
+```json
+{
+  "ok": true,
+  "path": "C:\\Users\\me",
+  "parent": "C:\\Users",
+  "roots": [
+    { "kind": "home", "name": "me", "path": "C:\\Users\\me" },
+    { "kind": "drive", "name": "C:", "path": "C:\\" }
+  ],
+  "entries": [{ "name": "projects", "path": "C:\\Users\\me\\projects" }],
+  "total": 1,
+  "truncated": false
+}
+```
+
+- 需要设备令牌；只返回目录（`dirent.isDirectory()`），不返回文件、文件大小或内容，也不提供
+  创建、重命名、删除功能；
+- 仅接受绝对路径并解析为物理目录（`realpath`）；相对路径返回 400
+  `filesystem/path-invalid`；不存在、无权限或不是目录返回 400
+  `filesystem/directory-unavailable`；
+- 按名称不区分大小写排序，最多返回 500 项，超过时 `truncated: true`、`total` 仍为完整
+  数量；`roots` 为 Home 与 Windows 可用盘符（POSIX 为 `/`）。
 
 #### `POST /v1/workspaces`
 
@@ -169,8 +277,30 @@ Archive Manager 1.12.2+ 时由其兼容 overlay 接管清理。它清理由 DSH 
   `workspaces/create-unavailable`。
 
 成功返回 `{ "ok": true, "created": true, "workspaceId": "...", "title": "...", "path": "..." }`。
-该工作区由 DSH 注册，所以电脑 DSH 与 App 下一次刷新都会出现它。App 目前只提供手工输入
-电脑绝对路径，不调用远程目录选择器。
+该工作区由 DSH 注册，所以电脑 DSH 与 App 下一次刷新都会出现它。App 在添加表单里既允许
+手工输入绝对路径，也可通过上面的目录接口浏览电脑文件夹后回填路径。
+
+#### `POST /v1/workspaces/:id/edit`
+
+同时更新名称和默认环境的有序目录资源。请求：
+
+```json
+{
+  "title": "项目笔记",
+  "paths": ["C:\\Users\\me\\projects\\notes", "C:\\Users\\me\\docs"]
+}
+```
+
+- `title` 去掉首尾空白后为空返回 400 `workspaces/title-required`；
+- `paths` 省略时保留现有目录（用于只改标题）；提供时必须为 1–64 个绝对目录路径、去重，
+  空数组返回 400 `workspaces/paths-required`，重复返回 `workspaces/paths-duplicate`，
+  非法/不存在/不是目录返回 `workspaces/paths-invalid`；
+- **第一个目录是主文件夹**。默认移动对话工作区的主文件夹必须保持原值，否则返回 409
+  `workspace/default-primary-protected`；其他工作区可将任意目录移到首位；
+- 通过 `environments.setResources(id, [{ kind: "dir", path }, ...])` 写入目录列表，再用
+  `setTitle` 更新名称；标题更新失败时尝试回滚目录列表。DSH 缺少环境写能力时返回 503
+  `workspaces/paths-unavailable`；
+- 成功返回 `{ "ok": true, "workspaceId": "...", "title": "...", "path": "...", "paths": ["...", "..."] }`。
 
 #### `POST /v1/workspaces/:id/rename`
 
@@ -368,6 +498,14 @@ no-op。DSH 0.4 起工作区可以同名（`workspace/name-conflict` 已移除�
 | 503 | `workspaces/archive-all-unavailable` | 当前 DSH 注册表不支持归档全部会话 |
 | 400 | `workspaces/path-required` / `workspaces/create-failed` | 添加工作区缺少路径，或目录不存在/不可访问 |
 | 503 | `workspaces/create-unavailable` / `workspaces/archive-state-unavailable` | DSH 不支持创建 / 无法读取归档工作区状态（失败关闭） |
+| 400 | `filesystem/path-invalid` / `filesystem/directory-unavailable` | 文件夹浏览只接受可打开的绝对目录 |
+| 400 | `workspaces/paths-required` / `workspaces/paths-limit` / `workspaces/paths-duplicate` / `workspaces/paths-invalid` | 工作区文件夹列表为空、超过 64 个、重复或目录无效 |
+| 409 | `workspace/default-primary-protected` | 默认移动对话工作区的主文件夹不能更改 |
+| 503 | `workspaces/paths-unavailable` | DSH 没有环境目录写能力 |
+| 400 | `sessions/preset-invalid` / `sessions/model-invalid` / `sessions/permission-invalid` | 新对话或会话切换使用了不在当前 DSH 目录中的选项 |
+| 503 | `sessions/presets-unavailable` / `sessions/models-unavailable` / `sessions/permissions-unavailable` | 当前 DSH 未提供对应服务 |
+| 409 | `sessions/permission-not-live` | 会话未在 DSH 进程中物化，需先打开对话 |
+| 400 | `sessions/options-failed` | 新对话已创建但应用模型/权限失败（已尝试清理空会话） |
 | 413 | `gateway/body-too-large` | 请求体超过 64 MiB |
 | 429 | `gateway/rate-limited` | 配对失败次数过多 |
 | 400 | `preferences/bad-*` / `preferences/one-field` / `preferences/unknown-field` | 偏好请求不合法 |
@@ -388,6 +526,11 @@ no-op。DSH 0.4 起工作区可以同名（`workspace/name-conflict` 已移除�
   记账；工作区标题允许重复。原有路由与响应字段保持兼容，旧 DSH 0.3 需要继续使用
   网关 `0.3.0-alpha.1`。v0.4.0-alpha.1 增加 `POST /v1/workspaces`（采用 `workspaceRegistry.create`）
   与工作区文件夹展开/缩进 UI；旧网关没有该路由时 App 只提示操作失败，不影响既有会话。
+- v0.5.0-alpha.1 增量增加 `GET /v1/fs/directories`、`GET /v1/options`、
+  `POST /v1/workspaces/:id/edit`、`POST /v1/sessions/:id/model`、
+  `POST /v1/sessions/:id/permission`，并在 `sessions` 行中追加 `model` / `permission` /
+  `preset` 可选字段、在 `workspaces` 行中追加 `paths`。旧网关缺省这些字段或返回 404 时
+  App 以默认值/错误提示降级，既有流与发送路径不变；`POST /v1/sessions` 保持旧请求兼容。
 - `sessions[].workspaceId == ""` 是 v0.3.0-alpha.1 的未分组会话表示；旧客户端可忽略该
   新状态，不认识的字段仍按既有兼容承诺忽略；
 - 协议版本不匹配时 App 应当提示升级，而不是继续发送不理解的请求（当前首版 UI 假定 v1）。

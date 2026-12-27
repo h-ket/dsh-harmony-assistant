@@ -3,9 +3,12 @@ import {
   ApiError,
   BootstrapResponse,
   CancelResponse,
+  ConversationOptionsResponse,
   DeviceListResponse,
   DeviceRevokeResponse,
+  DirectoryListingResponse,
   HealthResponse,
+  ModelSelection,
   PairResponse,
   PreferenceUpdateRequest,
   PreferencesResponse,
@@ -14,8 +17,11 @@ import {
   SessionActionResponse,
   SessionCreateResponse,
   SessionDeleteResponse,
+  SessionModelResponse,
+  SessionPermissionResponse,
   SessionRenameResponse,
   WorkspaceCreateResponse,
+  WorkspaceEditResponse,
   WorkspaceArchiveAllResponse,
   WorkspaceMutationResponse,
   WorkspaceRenameResponse
@@ -44,6 +50,9 @@ interface PairRequest {
 
 interface CreateSessionRequest {
   workspaceId: string
+  agentPreset?: string
+  model?: ModelSelection
+  permission?: string
 }
 
 interface SendPromptRequest {
@@ -69,6 +78,15 @@ interface TitleRequest {
 interface AddWorkspaceRequest {
   path: string
   title: string
+}
+
+interface EditWorkspaceRequest {
+  title: string
+  paths: string[]
+}
+
+interface SessionPermissionRequest {
+  preset: string
 }
 
 export function normalizeBaseUrl(input: string): string {
@@ -164,10 +182,50 @@ export class GatewayClient {
     return JSON.parse(text) as BootstrapResponse
   }
 
-  async createSession(workspaceId: string): Promise<SessionCreateResponse> {
+  async createSession(workspaceId: string, agentPreset?: string, model?: ModelSelection,
+    permission?: string): Promise<SessionCreateResponse> {
     const body: CreateSessionRequest = { workspaceId: workspaceId }
+    if (agentPreset !== undefined && agentPreset.length > 0) {
+      body.agentPreset = agentPreset
+    }
+    if (model !== undefined && model.provider.length > 0 && model.model.length > 0) {
+      body.model = model
+    }
+    if (permission !== undefined && permission.length > 0) {
+      body.permission = permission
+    }
     const text: string = await this.request('/v1/sessions', http.RequestMethod.POST, JSON.stringify(body))
     return JSON.parse(text) as SessionCreateResponse
+  }
+
+  async conversationOptions(): Promise<ConversationOptionsResponse> {
+    const text: string = await this.request('/v1/options', http.RequestMethod.GET, '')
+    return JSON.parse(text) as ConversationOptionsResponse
+  }
+
+  async listDirectories(directoryPath: string): Promise<DirectoryListingResponse> {
+    const query: string = directoryPath.length > 0 ? '?path=' + encodeURIComponent(directoryPath) : ''
+    const text: string = await this.request('/v1/fs/directories' + query, http.RequestMethod.GET, '')
+    return JSON.parse(text) as DirectoryListingResponse
+  }
+
+  async updateSessionModel(sessionId: string, model: ModelSelection): Promise<SessionModelResponse> {
+    const text: string = await this.request(
+      '/v1/sessions/' + encodeURIComponent(sessionId) + '/model',
+      http.RequestMethod.POST,
+      JSON.stringify(model)
+    )
+    return JSON.parse(text) as SessionModelResponse
+  }
+
+  async updateSessionPermission(sessionId: string, preset: string): Promise<SessionPermissionResponse> {
+    const body: SessionPermissionRequest = { preset: preset }
+    const text: string = await this.request(
+      '/v1/sessions/' + encodeURIComponent(sessionId) + '/permission',
+      http.RequestMethod.POST,
+      JSON.stringify(body)
+    )
+    return JSON.parse(text) as SessionPermissionResponse
   }
 
   async sendPrompt(sessionId: string, requestId: string, textValue: string, images: PromptImage[]): Promise<PromptResponse> {
@@ -240,6 +298,16 @@ export class GatewayClient {
     const body: AddWorkspaceRequest = { path: path, title: title }
     const text: string = await this.request('/v1/workspaces', http.RequestMethod.POST, JSON.stringify(body))
     return JSON.parse(text) as WorkspaceCreateResponse
+  }
+
+  async editWorkspace(workspaceId: string, title: string, paths: string[]): Promise<WorkspaceEditResponse> {
+    const body: EditWorkspaceRequest = { title: title, paths: paths }
+    const text: string = await this.request(
+      '/v1/workspaces/' + encodeURIComponent(workspaceId) + '/edit',
+      http.RequestMethod.POST,
+      JSON.stringify(body)
+    )
+    return JSON.parse(text) as WorkspaceEditResponse
   }
 
   async archiveAllWorkspaceSessions(workspaceId: string): Promise<WorkspaceArchiveAllResponse> {

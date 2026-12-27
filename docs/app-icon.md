@@ -1,22 +1,58 @@
 # 应用图标
 
-当前图标来自 HDSHA 矢量稿 `0.2.0-alpha.3`（柔和增强版）的 `HDSHA.svg`，源文件保存在
-[assets/hdsha-app-icon.svg](assets/hdsha-app-icon.svg)。矢量稿是 1024 × 1024 视口：
-透明圆角底板、浅蓝鲸鱼和背景圆；高明度粉蓝配色，鲸鱼渐变 `#7EC4E7 → #68AFDA`、
-背景圆 `#A9D9F0 → #CDEBF9`、浅色区 `#F6FBFE`。
-没有嵌入位图、文字、脚本、滤镜或外链。
+应用图标来自 HDSHA 的新版双配色矢量稿：
 
-应用使用如下透明 PNG（RGBA）：
+| 版本 | 名称 | 源文件 | 色系 |
+|---|---|---|---|
+| Light `0.2.0-alpha.7` | 雾蓝柔光 | [assets/hdsha-app-icon.svg](assets/hdsha-app-icon.svg) | 高明度粉蓝底板与鲸鱼 `#7EC4E7 → #68AFDA`，背景圆 `#A9D9F0` |
+| Dark `0.3.0-alpha.5` | 深海夜光 | [assets/hdsha-app-icon-dark.svg](assets/hdsha-app-icon-dark.svg) | 夜海底板 `#203C56 → #081827`，冰蓝鲸鱼 `#92D8F3 → #65BCE4`，背景圆 `#3F80A5` |
+
+两份 SVG 都是 1024 × 1024 视口，透明圆角底板、同套鲸鱼轮廓；不含嵌入位图、可见文字、
+脚本、滤镜或外链。来源和接缝修复记录在项目目录 `projects/HDSHA/README.md`（该目录不属于
+本仓库）。对外发布时仍需按适用平台和地区要求保留 AI 生成内容的来源说明。
+
+## 资源
 
 | 资源 | 尺寸 | 用途 |
 |---|---|---|
-| `app/AppScope/resources/base/media/app_icon.png` | 432 × 432 | 桌面/应用列表图标 |
-| `app/entry/src/main/resources/base/media/icon.png` | 216 × 216 | Ability 图标 |
-| `app/entry/src/main/resources/base/media/startIcon.png` | 216 × 216 | 启动窗口图标 |
+| `app/AppScope/resources/base/media/app_icon.png` | 432 × 432 RGBA | 主图标（Light） |
+| `app/AppScope/resources/base/media/app_icon_light.png` | 432 × 432 RGBA | 备用图标 `light` |
+| `app/AppScope/resources/base/media/app_icon_dark.png` | 432 × 432 RGBA | 备用图标 `dark` |
+| `app/entry/src/main/resources/base/media/icon.png` | 216 × 216 RGBA | Ability 图标（Light） |
+| `app/entry/src/main/resources/base/media/startIcon.png` | 216 × 216 RGBA | 启动窗口图标（Light） |
 
-三个文件由上述 SVG 直接栅格化，透明背景、四角 alpha 为 0；均不包含参考原图的 AIGC
-元数据。对外发布时仍需按适用平台和地区要求保留 AI 生成内容的来源说明。
+PNG 由对应 SVG 按目标尺寸直接栅格化（resvg，透明背景），四角 alpha 为 0；不包含参考
+原图的 AIGC 元数据。
 
-真机验证：安装 `0.2.0-alpha.2` 后桌面显示新的浅蓝鲸鱼图标，标签为 `DSH`；启动窗口与
-应用列表使用同一资源。`0.3.0-alpha.1` 更新为 HDSHA `0.2.0-alpha.3` 柔和增强版，
-按上述 SVG 重新栅格化三个 PNG。
+## Light / Dark 切换
+
+`app/AppScope/app.json5` 声明两个备用图标：
+
+```json5
+"alternateIcons": [
+  { "name": "light", "icon": "$media:app_icon_light" },
+  { "name": "dark", "icon": "$media:app_icon_dark" }
+]
+```
+
+设置 → **应用图标** 同时展示 Light 与 Dark 的预览和图块名称。选择后 App 调用
+
+```ts
+await bundleManager.setAlternateIcon('light' | 'dark')
+```
+
+成功后把选择写入本机 LocalStore（`launcherIconStyle`）并提示“已切换到 Light/Dark 图标”；
+下次启动会读取该值并重新应用，保证界面选项和系统当前备用图标一致。失败（例如设备不支持
+备用图标）时在图标页显示错误，保留当前图标，不写入新选择；主图标仍是 Light。
+
+备用图标 `alternateIcons` / `setAlternateIcon` 从 HarmonyOS API 26.0.0 开始提供；在不支持
+该能力的旧设备上，设置页仍可打开，但切换会安全失败并回退到主 Light 图标。
+
+## 真机验证
+
+- API 26 平板安装后，`bm dump -n com.dshharmonyassistant.app` 显示备用图标列表包含
+  `$media:app_icon_light` 与 `$media:app_icon_dark`；
+- 在设置图标页选择 Dark，界面选中框移动到 Dark、提示“已切换到 Dark 图标”，随后
+  `bm dump` 的 `curAlternateIconName` 为 `"dark"`；
+- 重新选择 Light 后，界面选中框回到 Light，`curAlternateIconName` 为 `"light"`；
+  最终保留 Light 作为测试后的默认外观。

@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, rm } from 'node:fs/promises'
+import { existsSync, statSync } from 'node:fs'
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { HarmonyGateway } from '../src/gateway.js'
@@ -90,6 +90,7 @@ async function setup(options = {}) {
   const stateDir = path.join(temp, 'state')
   const workspace = {
     id: 'ws-mobile', title: '移动对话', path: mobilePath, sessionIds: ['session-existing'],
+    defaultEnvironmentId: 'env-mobile', directories: [mobilePath],
     async setTitle(title) { workspace.title = title },
   }
   const workspaces = [workspace]
@@ -101,8 +102,27 @@ async function setup(options = {}) {
   }]
   const calls = {
     prompt: [], cancel: [], create: [], sessionActions: [], workspaceActions: [],
-    sessionRenames: [], sessionDeletes: [],
+    sessionRenames: [], sessionDeletes: [], selectModel: [], permissionSet: [],
   }
+  const modelGroups = [
+    {
+      id: 'deepseek', name: 'DeepSeek',
+      models: [
+        {
+          id: 'deepseek-chat', name: 'DeepSeek Chat',
+          reasoning: {
+            efforts: [{ id: 'high', name: 'High' }, { id: 'low', name: 'Low' }],
+            defaultEffort: 'high',
+          },
+        },
+        { id: 'deepseek-reasoner', name: 'DeepSeek Reasoner' },
+      ],
+    },
+  ]
+  const permissionOptions = [
+    { value: 'workspace-write', name: 'Workspace write', description: 'Write inside the workspace' },
+    { value: 'danger-full-access', name: 'Full access', description: 'No approval prompts' },
+  ]
   const followRequests = []
   const controller = {
     async list() {
@@ -116,7 +136,29 @@ async function setup(options = {}) {
     },
     async create(request) {
       calls.create.push(request)
-      return { sessionId: 'session-created', agentPreset: 'chat' }
+      return { sessionId: 'session-created', agentPreset: request.agentPreset || 'chat' }
+    },
+    async selectModel(request) {
+      calls.selectModel.push(request)
+      const group = modelGroups.find(item => item.id === request.provider)
+      const model = group && group.models.find(item => item.id === request.model)
+      if (!model) {
+        const error = new Error('model unavailable')
+        error.code = 'session/model-unavailable'
+        throw error
+      }
+      const selected = {
+        provider: request.provider,
+        model: request.model,
+        ...(request.reasoningEffort ? { reasoningEffort: request.reasoningEffort } : {}),
+      }
+      const item = sessionItems.find(session => session.sessionId === request.sessionId)
+      if (item) {
+        item.projections = item.projections || { kind: 'sequenced', asOfSeq: 4, values: {} }
+        item.projections.values = item.projections.values || {}
+        item.projections.values.modelSelection = { next: selected, lastUsed: selected }
+      }
+      return { selected }
     },
     async prompt(request) {
       calls.prompt.push(request)
@@ -166,6 +208,46 @@ async function setup(options = {}) {
         if (!owner || typeof owner.path !== 'string') throw new Error(`unknown environment ${environmentId}`)
         return owner.path
       },
+      require(environmentId) {
+        const owner = workspaces.find(item => item.defaultEnvironmentId === environmentId)
+        if (!owner) {
+          const error = new Error(`unknown environment ${environmentId}`)
+          error.code = 'ENVIRONMENT_UNKNOWN'
+          throw error
+        }
+        const directories = Array.isArray(owner.directories) ? owner.directories : [owner.path]
+        return { id: environmentId, resources: directories.map(directory => ({ kind: 'dir', path: directory })) }
+      },
+      async setResources(environmentId, resources) {
+        const owner = workspaces.find(item => item.defaultEnvironmentId === environmentId)
+        if (!owner) {
+          const error = new Error(`unknown environment ${environmentId}`)
+          error.code = 'ENVIRONMENT_UNKNOWN'
+          throw error
+        }
+        const directories = Array.isArray(resources) ? resources.map(resource => resource && resource.path) : []
+        if (directories.length === 0 || directories.some(directory => {
+          try {
+            return typeof directory !== 'string' || !existsSync(directory) || !statSync(directory).isDirectory()
+          } catch {
+            return true
+          }
+        })) {
+          const error = new Error('environment directories are invalid')
+          error.code = 'ENVIRONMENT_RESOURCES_INVALID'
+          throw error
+        }
+        const keys = directories.map(directory => path.resolve(directory).toLowerCase())
+        if (new Set(keys).size !== keys.length) {
+          const error = new Error('environment directory listed twice')
+          error.code = 'ENVIRONMENT_RESOURCES_INVALID'
+          throw error
+        }
+        owner.directories = directories
+        owner.path = directories[0]
+        calls.workspaceActions.push({ action: 'set-resources', workspaceId: owner.id, paths: directories })
+        return { id: environmentId, resources: directories.map(directory => ({ kind: 'dir', path: directory })) }
+      },
     },
     async create(dir, title) {
       if (dir === mobilePath) {
@@ -179,6 +261,8 @@ async function setup(options = {}) {
         id: 'ws-created-' + String(workspaces.length + 1),
         title: title || path.basename(dir),
         path: dir,
+        defaultEnvironmentId: 'env-created-' + String(workspaces.length + 1),
+        directories: [dir],
         sessionIds: [],
         async setTitle(next) { this.title = next },
       }
@@ -254,6 +338,50 @@ async function setup(options = {}) {
   }
   const fakeSettings = options.noSettings ? null : createFakeSettings(options)
   const ctx = { sessionController: controller, workspaceRegistry: registry }
+  ctx.agentPresets = {
+    async remoteExportList() {
+      return {
+        presets: [
+          { id: 'chat', name: 'Chat', description: 'General conversation', isDefault: true },
+          { id: 'standard', name: 'Standard', description: 'Full coding tools' },
+          { id: 'broken', name: 'Broken', broken: 'failed to activate' },
+        ],
+      }
+    },
+  }
+  ctx.permissionPresets = {
+    catalog() {
+      return {
+        options: permissionOptions.map(option => ({ ...option })),
+        defaultOptions: permissionOptions.map(option => ({ ...option })),
+        defaultPreset: 'workspace-write',
+      }
+    },
+    setPreset(request) {
+      calls.permissionSet.push(request)
+      if (!permissionOptions.some(option => option.value === request.preset)) {
+        const error = new Error('unknown preset')
+        error.code = 'gateway/bad-request'
+        throw error
+      }
+      const item = sessionItems.find(session => session.sessionId === request.sessionId)
+      if (item) {
+        item.projections = item.projections || { kind: 'sequenced', asOfSeq: 4, values: {} }
+        item.projections.values = item.projections.values || {}
+        item.projections.values.permissions = { currentValue: request.preset }
+      }
+      return { currentValue: request.preset }
+    },
+  }
+  ctx.modelController = {
+    async catalog() {
+      return {
+        default: { provider: 'deepseek', model: 'deepseek-chat', reasoningEffort: 'high' },
+        groups: modelGroups,
+        failures: [],
+      }
+    },
+  }
   if (fakeSettings) ctx.settings = fakeSettings.service
   const gateway = new HarmonyGateway(ctx, { host: '127.0.0.1', port: 0, stateDir, mobileWorkspacePath: mobilePath, pairingCode: PAIR_CODE })
   await gateway.start()
@@ -1089,6 +1217,245 @@ test('gateway adds an existing directory as a DSH workspace and reports duplicat
     const missing = await add({ path: path.join(temp, 'missing') })
     assert.equal(missing.status, 400)
     assert.equal(missing.body.error.code, 'workspaces/create-failed')
+  } finally {
+    await gateway.stop()
+    await rm(temp, { recursive: true, force: true })
+  }
+})
+
+test('filesystem directory browser lists only child folders and rejects invalid paths', async () => {
+  const { gateway, temp } = await setup()
+  try {
+    const root = path.join(temp, 'browse')
+    await mkdir(root)
+    await mkdir(path.join(root, 'alpha'))
+    await mkdir(path.join(root, 'beta'))
+    await writeFile(path.join(root, 'note.txt'), 'not a folder')
+    const headers = await pairHeaders(gateway, 'browser-test')
+    assert.equal((await fetch(url(gateway, '/v1/fs/directories'))).status, 401)
+
+    const response = await fetch(url(gateway, `/v1/fs/directories?path=${encodeURIComponent(root)}`), { headers })
+    assert.equal(response.status, 200)
+    const body = await response.json()
+    assert.equal(body.path, await realpath(root))
+    assert.equal(body.parent, path.dirname(await realpath(root)))
+    assert.deepEqual(body.entries.map(entry => entry.name), ['alpha', 'beta'])
+    assert.equal(body.entries[0].path, path.join(body.path, 'alpha'))
+    assert.ok(body.roots.some(root => root.kind === 'home'))
+    assert.ok(body.total >= 2)
+    assert.equal(body.truncated, false)
+
+    const relative = await fetch(url(gateway, '/v1/fs/directories?path=relative%2Fdir'), { headers })
+    assert.equal(relative.status, 400)
+    assert.equal((await relative.json()).error.code, 'filesystem/path-invalid')
+
+    const missing = await fetch(url(gateway, `/v1/fs/directories?path=${encodeURIComponent(path.join(temp, 'missing'))}`), { headers })
+    assert.equal(missing.status, 400)
+    assert.equal((await missing.json()).error.code, 'filesystem/directory-unavailable')
+
+    const file = await fetch(url(gateway, `/v1/fs/directories?path=${encodeURIComponent(path.join(temp, 'note.txt'))}`), { headers })
+    assert.equal(file.status, 400)
+    assert.equal((await file.json()).error.code, 'filesystem/directory-unavailable')
+  } finally {
+    await gateway.stop()
+    await rm(temp, { recursive: true, force: true })
+  }
+})
+
+test('workspace edit updates title and ordered folders while protecting the default primary folder', async () => {
+  const { gateway, temp, calls, workspaces } = await setup()
+  try {
+    const headers = await pairHeaders(gateway, 'workspace-edit-test')
+    const extra = path.join(temp, 'extra-folder')
+    await mkdir(extra)
+    const edit = async body => {
+      const response = await fetch(url(gateway, '/v1/workspaces/ws-mobile/edit'), {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(body),
+      })
+      return { status: response.status, body: await response.json() }
+    }
+    const updated = await edit({ title: '  手机工作区  ', paths: [` ${path.join(temp, 'mobile-chat')} `, extra] })
+    assert.equal(updated.status, 200)
+    assert.equal(updated.body.title, '手机工作区')
+    assert.equal(updated.body.path, path.join(temp, 'mobile-chat'))
+    assert.deepEqual(updated.body.paths, [path.join(temp, 'mobile-chat'), extra])
+    assert.equal(workspaces[0].title, '手机工作区')
+    assert.deepEqual(workspaces[0].directories, [path.join(temp, 'mobile-chat'), extra])
+    assert.deepEqual(calls.workspaceActions, [{
+      action: 'set-resources',
+      workspaceId: 'ws-mobile',
+      paths: [path.join(temp, 'mobile-chat'), extra],
+    }])
+
+    const listed = await (await fetch(url(gateway, '/v1/workspaces'), { headers })).json()
+    assert.deepEqual(listed.workspaces[0].paths, [path.join(temp, 'mobile-chat'), extra])
+    assert.equal(listed.workspaces[0].path, path.join(temp, 'mobile-chat'))
+
+    const titleOnly = await edit({ title: '只改标题' })
+    assert.equal(titleOnly.status, 200)
+    assert.deepEqual(titleOnly.body.paths, [path.join(temp, 'mobile-chat'), extra])
+    assert.equal(workspaces[0].title, '只改标题')
+
+    const primaryChange = await edit({ title: '不应写入', paths: [extra] })
+    assert.equal(primaryChange.status, 409)
+    assert.equal(primaryChange.body.error.code, 'workspace/default-primary-protected')
+    assert.equal(workspaces[0].title, '只改标题')
+    assert.deepEqual(workspaces[0].directories, [path.join(temp, 'mobile-chat'), extra])
+
+    const empty = await edit({ title: '标题', paths: [] })
+    assert.equal(empty.status, 400)
+    assert.equal(empty.body.error.code, 'workspaces/paths-required')
+    const missing = await edit({ title: '标题', paths: [path.join(temp, 'mobile-chat'), path.join(temp, 'missing')] })
+    assert.equal(missing.status, 400)
+    assert.equal(missing.body.error.code, 'workspaces/paths-invalid')
+    const duplicate = await edit({ title: '标题', paths: [path.join(temp, 'mobile-chat'), path.join(temp, 'mobile-chat')] })
+    assert.equal(duplicate.status, 400)
+    assert.equal(duplicate.body.error.code, 'workspaces/paths-duplicate')
+    const relative = await edit({ title: '标题', paths: ['relative\\folder'] })
+    assert.equal(relative.status, 400)
+    assert.equal(relative.body.error.code, 'workspaces/paths-invalid')
+    const noTitle = await edit({ title: '  ', paths: [path.join(temp, 'mobile-chat')] })
+    assert.equal(noTitle.status, 400)
+    assert.equal(noTitle.body.error.code, 'workspaces/title-required')
+  } finally {
+    await gateway.stop()
+    await rm(temp, { recursive: true, force: true })
+  }
+})
+
+test('conversation options expose DSH presets, permissions and model catalog', async () => {
+  const { gateway, temp } = await setup()
+  try {
+    assert.equal((await fetch(url(gateway, '/v1/options'))).status, 401)
+    const headers = await pairHeaders(gateway, 'options-test')
+    const body = await (await fetch(url(gateway, '/v1/options'), { headers })).json()
+    assert.equal(body.ok, true)
+    assert.equal(body.defaultWorkspaceId, 'ws-mobile')
+    assert.equal(body.presets.available, true)
+    assert.deepEqual(body.presets.items.map(item => item.id), ['chat', 'standard', 'broken'])
+    assert.equal(body.presets.items[0].isDefault, true)
+    assert.equal(body.presets.items[2].available, false)
+    assert.equal(body.permissions.available, true)
+    assert.deepEqual(body.permissions.options.map(option => option.value), ['workspace-write', 'danger-full-access'])
+    assert.equal(body.permissions.defaultPreset, 'workspace-write')
+    assert.equal(body.models.available, true)
+    assert.equal(body.models.default.provider, 'deepseek')
+    assert.deepEqual(body.models.groups[0].models.map(model => model.id), ['deepseek-chat', 'deepseek-reasoner'])
+  } finally {
+    await gateway.stop()
+    await rm(temp, { recursive: true, force: true })
+  }
+})
+
+test('new sessions apply chosen agent preset, model and permission with validation and cleanup', async () => {
+  const { gateway, temp, calls } = await setup()
+  try {
+    const headers = await pairHeaders(gateway, 'new-session-options-test')
+    const create = async body => {
+      const response = await fetch(url(gateway, '/v1/sessions'), {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(body),
+      })
+      return { status: response.status, body: await response.json() }
+    }
+    const model = { provider: 'deepseek', model: 'deepseek-chat', reasoningEffort: 'low' }
+    const created = await create({
+      workspaceId: 'ws-mobile',
+      agentPreset: 'standard',
+      permission: 'danger-full-access',
+      model,
+    })
+    assert.equal(created.status, 200)
+    assert.equal(created.body.session.preset, 'standard')
+    assert.equal(created.body.session.permission, 'danger-full-access')
+    assert.deepEqual(created.body.session.model, model)
+    assert.deepEqual(calls.create, [{ workspaceId: 'ws-mobile', agentPreset: 'standard' }])
+    assert.deepEqual(calls.permissionSet, [{ sessionId: 'session-created', preset: 'danger-full-access' }])
+    assert.deepEqual(calls.selectModel, [{ sessionId: 'session-created', ...model }])
+
+    const invalidPreset = await create({ workspaceId: 'ws-mobile', agentPreset: 'missing' })
+    assert.equal(invalidPreset.status, 400)
+    assert.equal(invalidPreset.body.error.code, 'sessions/preset-invalid')
+    const brokenPreset = await create({ workspaceId: 'ws-mobile', agentPreset: 'broken' })
+    assert.equal(brokenPreset.status, 400)
+    assert.equal(brokenPreset.body.error.code, 'sessions/preset-invalid')
+    const invalidPermission = await create({ workspaceId: 'ws-mobile', permission: 'root-everything' })
+    assert.equal(invalidPermission.status, 400)
+    assert.equal(invalidPermission.body.error.code, 'sessions/permission-invalid')
+    const invalidModel = await create({
+      workspaceId: 'ws-mobile', model: { provider: 'deepseek', model: 'missing' },
+    })
+    assert.equal(invalidModel.status, 400)
+    assert.equal(invalidModel.body.error.code, 'sessions/model-invalid')
+    const invalidEffort = await create({
+      workspaceId: 'ws-mobile', model: { provider: 'deepseek', model: 'deepseek-chat', reasoningEffort: 'extreme' },
+    })
+    assert.equal(invalidEffort.status, 400)
+    assert.equal(invalidEffort.body.error.code, 'sessions/model-invalid')
+    assert.equal(calls.create.length, 1)
+    assert.equal(calls.selectModel.length, 1)
+    assert.equal(calls.permissionSet.length, 1)
+
+    const originalSetPreset = gateway.ctx.permissionPresets.setPreset
+    gateway.ctx.permissionPresets.setPreset = () => { throw new Error('permission apply failed') }
+    const applyFailed = await create({ workspaceId: 'ws-mobile', permission: 'workspace-write' })
+    gateway.ctx.permissionPresets.setPreset = originalSetPreset
+    assert.equal(applyFailed.status, 400)
+    assert.equal(applyFailed.body.error.code, 'sessions/options-failed')
+    assert.ok(calls.sessionDeletes.includes('session-created'))
+  } finally {
+    await gateway.stop()
+    await rm(temp, { recursive: true, force: true })
+  }
+})
+
+test('existing sessions update model and permission and expose current selections in listings', async () => {
+  const { gateway, temp, calls } = await setup()
+  try {
+    const headers = await pairHeaders(gateway, 'session-options-test')
+    const update = async (pathname, body) => {
+      const response = await fetch(url(gateway, pathname), {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(body),
+      })
+      return { status: response.status, body: await response.json() }
+    }
+    const model = { provider: 'deepseek', model: 'deepseek-chat', reasoningEffort: 'high' }
+    const modelUpdate = await update('/v1/sessions/session-existing/model', model)
+    assert.equal(modelUpdate.status, 200)
+    assert.deepEqual(modelUpdate.body.model, model)
+    assert.deepEqual(calls.selectModel, [{ sessionId: 'session-existing', ...model }])
+
+    const permissionUpdate = await update('/v1/sessions/session-existing/permission', { preset: 'workspace-write' })
+    assert.equal(permissionUpdate.status, 200)
+    assert.equal(permissionUpdate.body.permission, 'workspace-write')
+    assert.deepEqual(calls.permissionSet, [{ sessionId: 'session-existing', preset: 'workspace-write' }])
+
+    const listed = await (await fetch(url(gateway, '/v1/sessions'), { headers })).json()
+    const existing = listed.sessions.find(session => session.id === 'session-existing')
+    assert.deepEqual(existing.model, model)
+    assert.equal(existing.permission, 'workspace-write')
+
+    const invalidModel = await update('/v1/sessions/session-existing/model', {
+      provider: 'deepseek', model: 'missing',
+    })
+    assert.equal(invalidModel.status, 400)
+    assert.equal(invalidModel.body.error.code, 'sessions/model-invalid')
+    const badSelectionShape = await update('/v1/sessions/session-existing/model', { provider: 'deepseek' })
+    assert.equal(badSelectionShape.status, 400)
+    assert.equal(badSelectionShape.body.error.code, 'sessions/model-invalid')
+    const invalidPermission = await update('/v1/sessions/session-existing/permission', { preset: 'missing' })
+    assert.equal(invalidPermission.status, 400)
+    assert.equal(invalidPermission.body.error.code, 'sessions/permission-invalid')
+    const unknownSession = await update('/v1/sessions/session-unknown/permission', { preset: 'workspace-write' })
+    assert.equal(unknownSession.status, 404)
+    assert.equal(unknownSession.body.error.code, 'sessions/not-found')
+    assert.equal(calls.selectModel.length, 2)
+    assert.equal(calls.permissionSet.length, 1)
   } finally {
     await gateway.stop()
     await rm(temp, { recursive: true, force: true })

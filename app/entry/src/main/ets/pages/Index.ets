@@ -1,4 +1,4 @@
-import { common } from '@kit.AbilityKit'
+import { bundleManager, common } from '@kit.AbilityKit'
 import { pasteboard } from '@kit.BasicServicesKit'
 import { promptAction, window } from '@kit.ArkUI'
 import { photoAccessHelper } from '@kit.MediaLibraryKit'
@@ -9,9 +9,18 @@ import { http } from '@kit.NetworkKit'
 import {
   BootstrapResponse,
   ChatViewItem,
+  AgentPresetOption,
+  ConversationOptionsResponse,
   DeviceInfo,
+  DirectoryEntry,
+  DirectoryRoot,
+  ModelCatalogModel,
+  ModelProviderGroup,
+  ModelReasoningEffort,
+  ModelSelection,
   PairResponse,
   PendingImage,
+  PermissionOption,
   PreferenceEntry,
   PreferenceUpdateRequest,
   PreferencesResponse,
@@ -140,6 +149,44 @@ struct Index {
   @State workspaceTitleDraft: string = ''
   @State workspaceAddError: string = ''
   @State workspaceAddBusy: boolean = false
+  @State conversationOptions: ConversationOptionsResponse = {}
+  @State conversationOptionsLoaded: boolean = false
+  @State conversationOptionsLoading: boolean = false
+  @State conversationOptionsError: string = ''
+  @State newChatWorkspaceId: string = ''
+  @State newChatPresetId: string = ''
+  @State newChatPermission: string = ''
+  @State newChatModelProvider: string = ''
+  @State newChatModelId: string = ''
+  @State newChatReasoningEffort: string = ''
+  @State showConversationOptions: boolean = false
+  @State conversationOptionsPage: string = 'main'
+  @State optionsSheetBusy: boolean = false
+  @State optionsSheetError: string = ''
+  @State modelDraftProvider: string = ''
+  @State modelDraftId: string = ''
+  @State modelDraftName: string = ''
+  @State modelDraftEffort: string = ''
+  @State editingWorkspaceId: string = ''
+  @State editingWorkspaceTitleDraft: string = ''
+  @State editingWorkspacePaths: string[] = []
+  @State editingWorkspaceNewPath: string = ''
+  @State editingWorkspaceIsDefault: boolean = false
+  @State editingWorkspaceError: string = ''
+  @State editingWorkspaceBusy: boolean = false
+  @State showFolderBrowser: boolean = false
+  @State folderBrowserTarget: string = ''
+  @State folderBrowserPath: string = ''
+  @State folderBrowserParent: string = ''
+  @State folderBrowserRoots: DirectoryRoot[] = []
+  @State folderBrowserEntries: DirectoryEntry[] = []
+  @State folderBrowserError: string = ''
+  @State folderBrowserLoading: boolean = false
+  @State folderBrowserTotal: number = 0
+  @State folderBrowserTruncated: boolean = false
+  @State launcherIconStyle: string = 'light'
+  @State launcherIconBusy: boolean = false
+  @State launcherIconError: string = ''
 
   private store: LocalStore = new LocalStore()
   private client: GatewayClient | null = null
@@ -168,6 +215,7 @@ struct Index {
   private appearanceRevision: number = 0
   private legacyLanguage: string = 'system'
   private legacyAppearance: string = 'system'
+  private folderBrowserRequestId: number = 0
 
   aboutToAppear(): void {
     this.refreshSystemPreferences()
@@ -599,6 +647,15 @@ struct Index {
         this.appearanceMode = savedAppearance
         this.legacyAppearance = savedAppearance
       }
+      const savedLauncherIcon: string = await this.store.getString('launcherIconStyle', '')
+      if (savedLauncherIcon === 'light' || savedLauncherIcon === 'dark') {
+        this.launcherIconStyle = savedLauncherIcon
+        try {
+          await bundleManager.setAlternateIcon(savedLauncherIcon)
+        } catch (e) {
+          // The launcher keeps the primary Light icon when alternate icons are unavailable.
+        }
+      }
       this.followSystem = (await this.store.getString('followSystem', '1')) !== '0'
       const savedFontLevel: number = parseInt(await this.store.getString('fontLevel', '3'))
       if (!isNaN(savedFontLevel) && savedFontLevel >= 0 && savedFontLevel < FONT_SCALES.length) {
@@ -688,6 +745,7 @@ struct Index {
       this.rowMenuTops.clear()
       this.dotClickKey = ''
       this.syncActiveSessionAfterMutation()
+      await this.loadConversationOptions()
     } catch (e) {
       const message: string = this.gatewayErrorMessage(e as Error)
       this.online = false
@@ -810,6 +868,851 @@ struct Index {
     return ''
   }
 
+  private async loadConversationOptions(): Promise<void> {
+    const client: GatewayClient | null = this.client
+    if (client === null || this.conversationOptionsLoading) {
+      return
+    }
+    this.conversationOptionsLoading = true
+    try {
+      const options: ConversationOptionsResponse = await client.conversationOptions()
+      this.conversationOptions = options
+      this.conversationOptionsLoaded = true
+      this.conversationOptionsError = ''
+      this.ensureConversationSelections()
+    } catch (e) {
+      this.conversationOptionsError = this.gatewayErrorMessage(e as Error)
+    } finally {
+      this.conversationOptionsLoading = false
+    }
+  }
+
+  private presetItems(): AgentPresetOption[] {
+    const catalog = this.conversationOptions.presets
+    if (catalog === undefined || catalog.items === undefined) {
+      return []
+    }
+    return catalog.items
+  }
+
+  private permissionOptions(): PermissionOption[] {
+    const catalog = this.conversationOptions.permissions
+    if (catalog === undefined || catalog.options === undefined) {
+      return []
+    }
+    return catalog.options
+  }
+
+  private modelGroups(): ModelProviderGroup[] {
+    const catalog = this.conversationOptions.models
+    if (catalog === undefined || catalog.groups === undefined) {
+      return []
+    }
+    return catalog.groups
+  }
+
+  private modelModels(group: ModelProviderGroup): ModelCatalogModel[] {
+    return group.models === undefined ? [] : group.models
+  }
+
+  private makeModelSelection(provider: string, model: string, effort: string): ModelSelection {
+    const selection: ModelSelection = { provider: provider, model: model }
+    if (effort.length > 0) {
+      selection.reasoningEffort = effort
+    }
+    return selection
+  }
+
+  private findModel(provider: string, modelId: string): ModelCatalogModel | undefined {
+    const groups: ModelProviderGroup[] = this.modelGroups()
+    for (let i: number = 0; i < groups.length; i++) {
+      const group: ModelProviderGroup = groups[i]
+      if (group.id !== provider) {
+        continue
+      }
+      const models: ModelCatalogModel[] = this.modelModels(group)
+      for (let j: number = 0; j < models.length; j++) {
+        if (models[j].id === modelId) {
+          return models[j]
+        }
+      }
+    }
+    return undefined
+  }
+
+  private defaultModelSelection(): ModelSelection {
+    const catalog = this.conversationOptions.models
+    if (catalog !== undefined && catalog.default !== undefined && catalog.default !== null &&
+      catalog.default.provider.length > 0 && catalog.default.model.length > 0) {
+      const fallback: ModelSelection = catalog.default
+      return this.makeModelSelection(fallback.provider, fallback.model,
+        fallback.reasoningEffort !== undefined ? fallback.reasoningEffort : '')
+    }
+    const groups: ModelProviderGroup[] = this.modelGroups()
+    for (let i: number = 0; i < groups.length; i++) {
+      const group: ModelProviderGroup = groups[i]
+      const models: ModelCatalogModel[] = this.modelModels(group)
+      if (models.length === 0) {
+        continue
+      }
+      const model: ModelCatalogModel = models[0]
+      let effort: string = ''
+      if (model.reasoning !== undefined && model.reasoning.defaultEffort !== undefined) {
+        effort = model.reasoning.defaultEffort
+      }
+      return this.makeModelSelection(group.id, model.id, effort)
+    }
+    return this.makeModelSelection('', '', '')
+  }
+
+  private defaultPresetValue(): string {
+    const items: AgentPresetOption[] = this.presetItems()
+    let first: string = ''
+    for (let i: number = 0; i < items.length; i++) {
+      const item: AgentPresetOption = items[i]
+      if (item.available === false) {
+        continue
+      }
+      if (first.length === 0) {
+        first = item.id
+      }
+      if (item.isDefault === true) {
+        return item.id
+      }
+    }
+    return first
+  }
+
+  private defaultPermissionValue(): string {
+    const catalog = this.conversationOptions.permissions
+    const options: PermissionOption[] = this.permissionOptions()
+    let fallback: string = ''
+    for (let i: number = 0; i < options.length; i++) {
+      if (fallback.length === 0) {
+        fallback = options[i].value
+      }
+      if (catalog !== undefined && catalog.defaultPreset !== undefined &&
+        options[i].value === catalog.defaultPreset) {
+        return options[i].value
+      }
+    }
+    return fallback
+  }
+
+  private ensureConversationSelections(): void {
+    let workspaceExists: boolean = false
+    for (let i: number = 0; i < this.workspaces.length; i++) {
+      if (this.workspaces[i].id === this.newChatWorkspaceId) {
+        workspaceExists = true
+        break
+      }
+    }
+    if (this.newChatWorkspaceId.length === 0 || !workspaceExists) {
+      this.newChatWorkspaceId = this.preferredWorkspaceId()
+    }
+
+    let presetExists: boolean = false
+    const presets: AgentPresetOption[] = this.presetItems()
+    for (let i: number = 0; i < presets.length; i++) {
+      if (presets[i].id === this.newChatPresetId && presets[i].available !== false) {
+        presetExists = true
+        break
+      }
+    }
+    if (!presetExists) {
+      this.newChatPresetId = this.defaultPresetValue()
+    }
+
+    let permissionExists: boolean = false
+    const permissions: PermissionOption[] = this.permissionOptions()
+    for (let i: number = 0; i < permissions.length; i++) {
+      if (permissions[i].value === this.newChatPermission) {
+        permissionExists = true
+        break
+      }
+    }
+    if (!permissionExists) {
+      this.newChatPermission = this.defaultPermissionValue()
+    }
+
+    const model: ModelCatalogModel | undefined = this.findModel(this.newChatModelProvider, this.newChatModelId)
+    if (this.newChatModelProvider.length === 0 || this.newChatModelId.length === 0 || model === undefined) {
+      const fallback: ModelSelection = this.defaultModelSelection()
+      this.newChatModelProvider = fallback.provider
+      this.newChatModelId = fallback.model
+      this.newChatReasoningEffort = fallback.reasoningEffort !== undefined ? fallback.reasoningEffort : ''
+      return
+    }
+    if (this.newChatReasoningEffort.length > 0 && model.reasoning !== undefined &&
+      model.reasoning.efforts !== undefined) {
+      let effortExists: boolean = false
+      for (let i: number = 0; i < model.reasoning.efforts.length; i++) {
+        if (model.reasoning.efforts[i].id === this.newChatReasoningEffort) {
+          effortExists = true
+          break
+        }
+      }
+      if (!effortExists) {
+        this.newChatReasoningEffort = model.reasoning.defaultEffort !== undefined ?
+          model.reasoning.defaultEffort : ''
+      }
+    }
+  }
+
+  private resetNewChatSelections(): void {
+    this.newChatWorkspaceId = this.preferredWorkspaceId()
+    this.newChatPresetId = this.defaultPresetValue()
+    this.newChatPermission = this.defaultPermissionValue()
+    const model: ModelSelection = this.defaultModelSelection()
+    this.newChatModelProvider = model.provider
+    this.newChatModelId = model.model
+    this.newChatReasoningEffort = model.reasoningEffort !== undefined ? model.reasoningEffort : ''
+  }
+
+  private presetDisplayName(presetId: string): string {
+    const items: AgentPresetOption[] = this.presetItems()
+    for (let i: number = 0; i < items.length; i++) {
+      if (items[i].id === presetId) {
+        return items[i].name
+      }
+    }
+    return presetId
+  }
+
+  private permissionDisplayName(value: string): string {
+    if (value === 'workspace-write') {
+      return this.t('工作区内写入', 'Workspace write')
+    }
+    if (value === 'danger-full-access') {
+      return this.t('完全访问', 'Full access')
+    }
+    if (value === 'read-only') {
+      return this.t('只读', 'Read-only')
+    }
+    if (value === 'auto') {
+      return this.t('自动审查', 'Auto review')
+    }
+    if (value === 'custom') {
+      return this.t('自定义', 'Custom')
+    }
+    const options: PermissionOption[] = this.permissionOptions()
+    for (let i: number = 0; i < options.length; i++) {
+      if (options[i].value === value && options[i].name.length > 0) {
+        return options[i].name
+      }
+    }
+    return value
+  }
+
+  private modelDisplayName(provider: string, modelId: string): string {
+    const model: ModelCatalogModel | undefined = this.findModel(provider, modelId)
+    if (model !== undefined && model.name.length > 0) {
+      return model.name
+    }
+    return modelId
+  }
+
+  private modelEffortName(provider: string, modelId: string, effort: string): string {
+    if (effort.length === 0) {
+      return ''
+    }
+    const model: ModelCatalogModel | undefined = this.findModel(provider, modelId)
+    if (model !== undefined && model.reasoning !== undefined && model.reasoning.efforts !== undefined) {
+      for (let i: number = 0; i < model.reasoning.efforts.length; i++) {
+        if (model.reasoning.efforts[i].id === effort) {
+          return model.reasoning.efforts[i].name
+        }
+      }
+    }
+    return effort
+  }
+
+  private workspaceTitleForId(workspaceId: string): string {
+    for (let i: number = 0; i < this.workspaces.length; i++) {
+      if (this.workspaces[i].id === workspaceId) {
+        return this.workspaces[i].title
+      }
+    }
+    return ''
+  }
+
+  private newChatWorkspaceLabel(): string {
+    const title: string = this.workspaceTitleForId(this.newChatWorkspaceId)
+    return title.length > 0 ? title : this.t('选择工作区', 'Choose workspace')
+  }
+
+  private newChatPresetLabel(): string {
+    const label: string = this.presetDisplayName(this.newChatPresetId)
+    return label.length > 0 ? label : this.t('默认', 'Default')
+  }
+
+  private optionChipLabel(kind: string): string {
+    if (kind === 'workspace') {
+      return this.t('工作区', 'Workspace') + ' · ' + this.newChatWorkspaceLabel()
+    }
+    if (kind === 'preset') {
+      return this.t('预设模式', 'Preset mode') + ' · ' + this.newChatPresetLabel()
+    }
+    if (kind === 'model') {
+      return this.t('模型', 'Model') + ' · ' + this.currentModelLabel()
+    }
+    if (kind === 'permission') {
+      return this.t('权限', 'Permission') + ' · ' + this.currentPermissionLabel()
+    }
+    return ''
+  }
+
+  private activeSessionInfo(): SessionInfo | undefined {
+    for (let i: number = 0; i < this.sessions.length; i++) {
+      if (this.sessions[i].id === this.activeSessionId) {
+        return this.sessions[i]
+      }
+    }
+    return undefined
+  }
+
+  private currentModelSelection(): ModelSelection {
+    if (this.activeSessionId.length > 0) {
+      const session: SessionInfo | undefined = this.activeSessionInfo()
+      if (session !== undefined && session.model !== undefined) {
+        return session.model
+      }
+      return this.defaultModelSelection()
+    }
+    return this.makeModelSelection(this.newChatModelProvider, this.newChatModelId, this.newChatReasoningEffort)
+  }
+
+  private currentModelLabel(): string {
+    const selection: ModelSelection = this.currentModelSelection()
+    if (selection.provider.length === 0 || selection.model.length === 0) {
+      return this.t('默认模型', 'Default model')
+    }
+    let label: string = this.modelDisplayName(selection.provider, selection.model)
+    const effort: string = selection.reasoningEffort !== undefined ? selection.reasoningEffort : ''
+    const effortName: string = this.modelEffortName(selection.provider, selection.model, effort)
+    if (effortName.length > 0) {
+      label = label + ' · ' + effortName
+    }
+    return label
+  }
+
+  private currentPermissionValue(): string {
+    if (this.activeSessionId.length > 0) {
+      const session: SessionInfo | undefined = this.activeSessionInfo()
+      if (session !== undefined && session.permission !== undefined) {
+        return session.permission
+      }
+      return this.defaultPermissionValue()
+    }
+    return this.newChatPermission
+  }
+
+  private currentPermissionLabel(): string {
+    const value: string = this.currentPermissionValue()
+    return value.length > 0 ? this.permissionDisplayName(value) : this.t('默认权限', 'Default permission')
+  }
+
+  private openConversationOptionPage(page: string): void {
+    if (this.client === null) {
+      return
+    }
+    this.showConversationOptions = true
+    this.conversationOptionsPage = page
+    this.optionsSheetError = ''
+    if (!this.conversationOptionsLoaded) {
+      this.loadConversationOptions()
+    }
+  }
+
+  private closeConversationOptions(): void {
+    if (this.optionsSheetBusy) {
+      return
+    }
+    this.showConversationOptions = false
+    this.conversationOptionsPage = 'main'
+    this.optionsSheetError = ''
+  }
+
+  private optionsSheetTitle(): string {
+    if (this.conversationOptionsPage === 'workspace') {
+      return this.t('选择工作区', 'Choose workspace')
+    }
+    if (this.conversationOptionsPage === 'preset') {
+      return this.t('预设模式', 'Preset mode')
+    }
+    if (this.conversationOptionsPage === 'model') {
+      return this.t('模型', 'Model')
+    }
+    if (this.conversationOptionsPage === 'effort') {
+      return this.modelDraftName.length > 0 ? this.modelDraftName : this.t('思考强度', 'Reasoning effort')
+    }
+    if (this.conversationOptionsPage === 'permission') {
+      return this.t('对话权限', 'Conversation permission')
+    }
+    return this.t('对话选项', 'Conversation options')
+  }
+
+  private optionsMainNote(): string {
+    if (this.activeSessionId.length === 0) {
+      return this.t('这些选项会在发送第一条消息时生效。',
+        'These options apply when you send the first message.')
+    }
+    return this.t('更改会立即应用到当前对话。', 'Changes apply to the current conversation immediately.')
+  }
+
+  private presetOptionDetail(preset: AgentPresetOption): string {
+    const description: string = preset.description !== undefined ? preset.description : ''
+    if (preset.isDefault === true) {
+      return description.length > 0 ? this.t('默认', 'Default') + ' · ' + description : this.t('默认', 'Default')
+    }
+    return description
+  }
+
+  private onOptionsChoice(kind: string, value: string): void {
+    if (this.optionsSheetBusy) {
+      return
+    }
+    if (kind === 'workspace') {
+      this.newChatWorkspaceId = value
+      this.optionsSheetError = ''
+      this.conversationOptionsPage = 'main'
+    } else if (kind === 'preset') {
+      this.newChatPresetId = value
+      this.optionsSheetError = ''
+      this.conversationOptionsPage = 'main'
+    } else if (kind === 'permission') {
+      this.requestPermissionChoice(value)
+    } else if (kind === 'effort') {
+      this.chooseModelEffort(value)
+    }
+  }
+
+  private optionsPageBack(): void {
+    if (this.optionsSheetBusy) {
+      return
+    }
+    this.optionsSheetError = ''
+    this.conversationOptionsPage = 'main'
+  }
+
+  private updateSessionOptionsInList(sessionId: string, model?: ModelSelection, permission?: string): void {
+    const next: SessionInfo[] = []
+    for (let i: number = 0; i < this.sessions.length; i++) {
+      const item: SessionInfo = this.sessions[i]
+      if (item.id !== sessionId) {
+        next.push(item)
+        continue
+      }
+      const updated: SessionInfo = {
+        id: item.id,
+        title: item.title,
+        workspaceId: item.workspaceId,
+        running: item.running,
+        updatedAt: item.updatedAt
+      }
+      if (item.preset !== undefined) updated.preset = item.preset
+      if (item.presetSelectable !== undefined) updated.presetSelectable = item.presetSelectable
+      const nextModel: ModelSelection | undefined = model !== undefined ? model : item.model
+      if (nextModel !== undefined) updated.model = nextModel
+      const nextPermission: string | undefined = permission !== undefined ? permission : item.permission
+      if (nextPermission !== undefined) updated.permission = nextPermission
+      next.push(updated)
+    }
+    this.sessions = next
+  }
+
+  private async commitModelSelection(selection: ModelSelection): Promise<void> {
+    if (this.activeSessionId.length === 0) {
+      this.newChatModelProvider = selection.provider
+      this.newChatModelId = selection.model
+      this.newChatReasoningEffort = selection.reasoningEffort !== undefined ? selection.reasoningEffort : ''
+      this.optionsSheetError = ''
+      this.conversationOptionsPage = 'main'
+      return
+    }
+    if (this.optionsSheetBusy || this.client === null) {
+      return
+    }
+    const sessionId: string = this.activeSessionId
+    this.optionsSheetBusy = true
+    this.optionsSheetError = ''
+    try {
+      const result = await this.client.updateSessionModel(sessionId, selection)
+      const selected: ModelSelection = result.model !== undefined ? result.model : selection
+      this.updateSessionOptionsInList(sessionId, selected, undefined)
+      this.conversationOptionsPage = 'main'
+    } catch (e) {
+      this.optionsSheetError = this.gatewayErrorMessage(e as Error)
+    } finally {
+      this.optionsSheetBusy = false
+    }
+  }
+
+  private async chooseModelOption(provider: string, modelId: string, name: string): Promise<void> {
+    this.modelDraftProvider = provider
+    this.modelDraftId = modelId
+    this.modelDraftName = name
+    const model: ModelCatalogModel | undefined = this.findModel(provider, modelId)
+    if (model !== undefined && model.reasoning !== undefined) {
+      const efforts: ModelReasoningEffort[] = model.reasoning.efforts !== undefined ? model.reasoning.efforts : []
+      if (efforts.length > 0) {
+        this.modelDraftEffort = model.reasoning.defaultEffort !== undefined ? model.reasoning.defaultEffort : ''
+        this.optionsSheetError = ''
+        this.conversationOptionsPage = 'effort'
+        return
+      }
+    }
+    await this.commitModelSelection(this.makeModelSelection(provider, modelId, ''))
+  }
+
+  private async chooseModelEffort(effort: string): Promise<void> {
+    if (this.modelDraftProvider.length === 0 || this.modelDraftId.length === 0) {
+      return
+    }
+    await this.commitModelSelection(this.makeModelSelection(this.modelDraftProvider, this.modelDraftId, effort))
+  }
+
+  private modelDraftEfforts(): ModelReasoningEffort[] {
+    const model: ModelCatalogModel | undefined = this.findModel(this.modelDraftProvider, this.modelDraftId)
+    if (model !== undefined && model.reasoning !== undefined && model.reasoning.efforts !== undefined) {
+      return model.reasoning.efforts
+    }
+    return []
+  }
+
+  private modelChoiceSelected(provider: string, modelId: string): boolean {
+    const current: ModelSelection = this.currentModelSelection()
+    return current.provider === provider && current.model === modelId
+  }
+
+  private permissionNeedsConfirm(value: string): boolean {
+    return value === 'danger-full-access' || value === 'auto'
+  }
+
+  private requestPermissionChoice(value: string): void {
+    if (this.optionsSheetBusy) {
+      return
+    }
+    if (!this.permissionNeedsConfirm(value)) {
+      this.commitPermissionSelection(value)
+      return
+    }
+    const auto: boolean = value === 'auto'
+    AlertDialog.show({
+      title: auto ? this.t('启用自动审查？', 'Enable automatic review?') : this.t('启用完全访问？', 'Enable full access?'),
+      message: auto
+        ? this.t('DSH 会自动处理部分审批请求。仍建议只在可信任务中启用。',
+          'DSH will automatically handle some approval requests. Enable it only for tasks you trust.')
+        : this.t('DSH 将可以访问工作区之外的文件，并且不再逐项请求批准。仅在你信任当前任务时启用。',
+          'DSH will be able to access files outside the workspace and will not ask for approval each time. Enable it only for tasks you trust.'),
+      autoCancel: true,
+      alignment: DialogAlignment.Center,
+      primaryButton: {
+        value: this.t('取消', 'Cancel'),
+        action: () => {
+        }
+      },
+      secondaryButton: {
+        value: this.t('允许', 'Allow'),
+        action: () => {
+          this.commitPermissionSelection(value)
+        }
+      }
+    })
+  }
+
+  private async commitPermissionSelection(value: string): Promise<void> {
+    if (this.activeSessionId.length === 0) {
+      this.newChatPermission = value
+      this.optionsSheetError = ''
+      this.conversationOptionsPage = 'main'
+      return
+    }
+    if (this.optionsSheetBusy || this.client === null) {
+      return
+    }
+    const sessionId: string = this.activeSessionId
+    this.optionsSheetBusy = true
+    this.optionsSheetError = ''
+    try {
+      const result = await this.client.updateSessionPermission(sessionId, value)
+      const selected: string = result.permission !== undefined ? result.permission : value
+      this.updateSessionOptionsInList(sessionId, undefined, selected)
+      this.conversationOptionsPage = 'main'
+    } catch (e) {
+      this.optionsSheetError = this.gatewayErrorMessage(e as Error)
+    } finally {
+      this.optionsSheetBusy = false
+    }
+  }
+
+  private openWorkspaceEditor(workspaceId: string): void {
+    let target: WorkspaceInfo | undefined = undefined
+    for (let i: number = 0; i < this.workspaces.length; i++) {
+      if (this.workspaces[i].id === workspaceId) {
+        target = this.workspaces[i]
+        break
+      }
+    }
+    if (target === undefined) {
+      return
+    }
+    this.closeRowMenu()
+    this.clearRowLongPress()
+    this.editingWorkspaceId = workspaceId
+    this.editingWorkspaceTitleDraft = target.title
+    const paths: string[] = target.paths !== undefined && target.paths.length > 0 ?
+      target.paths.slice() : [target.path]
+    this.editingWorkspacePaths = paths
+    this.editingWorkspaceNewPath = ''
+    this.editingWorkspaceIsDefault = target.isDefault === true
+    this.editingWorkspaceError = ''
+    this.editingWorkspaceBusy = false
+    setTimeout(() => {
+      if (this.editingWorkspaceId.length > 0) {
+        try {
+          this.getUIContext().getFocusController().requestFocus('workspace-edit-title')
+        } catch (e) {
+        }
+      }
+    }, 120)
+  }
+
+  private closeWorkspaceEditor(): void {
+    if (this.editingWorkspaceBusy) {
+      return
+    }
+    this.editingWorkspaceId = ''
+    this.editingWorkspaceTitleDraft = ''
+    this.editingWorkspacePaths = []
+    this.editingWorkspaceNewPath = ''
+    this.editingWorkspaceIsDefault = false
+    this.editingWorkspaceError = ''
+    try {
+      this.getUIContext().getFocusController().clearFocus()
+    } catch (e) {
+    }
+  }
+
+  private addEditingWorkspacePath(rawPath: string): void {
+    if (this.editingWorkspaceBusy) {
+      return
+    }
+    const value: string = rawPath.trim()
+    if (value.length === 0) {
+      this.editingWorkspaceError = this.t('请输入文件夹路径', 'Enter a folder path')
+      return
+    }
+    for (let i: number = 0; i < this.editingWorkspacePaths.length; i++) {
+      if (this.editingWorkspacePaths[i] === value) {
+        this.editingWorkspaceError = this.t('该文件夹已在列表中', 'This folder is already in the list')
+        return
+      }
+    }
+    const next: string[] = this.editingWorkspacePaths.slice()
+    next.push(value)
+    this.editingWorkspacePaths = next
+    this.editingWorkspaceNewPath = ''
+    this.editingWorkspaceError = ''
+  }
+
+  private removeEditingWorkspacePath(index: number): void {
+    if (this.editingWorkspaceBusy || index <= 0 || index >= this.editingWorkspacePaths.length) {
+      return
+    }
+    const next: string[] = []
+    for (let i: number = 0; i < this.editingWorkspacePaths.length; i++) {
+      if (i !== index) {
+        next.push(this.editingWorkspacePaths[i])
+      }
+    }
+    this.editingWorkspacePaths = next
+    this.editingWorkspaceError = ''
+  }
+
+  private promoteEditingWorkspacePath(index: number): void {
+    if (this.editingWorkspaceBusy || this.editingWorkspaceIsDefault ||
+      index <= 0 || index >= this.editingWorkspacePaths.length) {
+      return
+    }
+    const next: string[] = [this.editingWorkspacePaths[index]]
+    for (let i: number = 0; i < this.editingWorkspacePaths.length; i++) {
+      if (i !== index) {
+        next.push(this.editingWorkspacePaths[i])
+      }
+    }
+    this.editingWorkspacePaths = next
+    this.editingWorkspaceError = ''
+  }
+
+  private async submitWorkspaceEdit(): Promise<void> {
+    if (this.editingWorkspaceBusy || this.client === null || this.editingWorkspaceId.length === 0) {
+      return
+    }
+    const title: string = this.editingWorkspaceTitleDraft.trim()
+    if (title.length === 0) {
+      this.editingWorkspaceError = this.t('工作区名称不能为空', 'The workspace name cannot be empty')
+      return
+    }
+    if (this.editingWorkspacePaths.length === 0) {
+      this.editingWorkspaceError = this.t('工作区至少需要一个文件夹',
+        'A workspace needs at least one folder.')
+      return
+    }
+    const workspaceId: string = this.editingWorkspaceId
+    this.editingWorkspaceBusy = true
+    this.editingWorkspaceError = ''
+    try {
+      await this.client.editWorkspace(workspaceId, title, this.editingWorkspacePaths)
+      this.editingWorkspaceBusy = false
+      this.closeWorkspaceEditor()
+      await this.refreshBootstrap(false)
+      promptAction.showToast({
+        message: this.t('已保存工作区', 'Workspace saved'),
+        duration: 1800
+      })
+    } catch (e) {
+      this.editingWorkspaceBusy = false
+      this.editingWorkspaceError = this.gatewayErrorMessage(e as Error)
+    }
+  }
+
+  private openFolderBrowser(target: string, initialPath: string): void {
+    try {
+      this.getUIContext().getFocusController().clearFocus()
+    } catch (e) {
+    }
+    this.folderBrowserTarget = target
+    this.showFolderBrowser = true
+    this.folderBrowserPath = ''
+    this.folderBrowserParent = ''
+    this.folderBrowserRoots = []
+    this.folderBrowserEntries = []
+    this.folderBrowserError = ''
+    this.folderBrowserLoading = false
+    this.folderBrowserTotal = 0
+    this.folderBrowserTruncated = false
+    this.openFolderBrowserAt(initialPath.trim())
+  }
+
+  private async openFolderBrowserAt(initialPath: string): Promise<void> {
+    const initialOk: boolean = await this.loadFolderDirectory(initialPath)
+    if (!initialOk && initialPath.length > 0) {
+      const fallbackOk: boolean = await this.loadFolderDirectory('')
+      if (fallbackOk) {
+        this.folderBrowserError = this.t('无法打开输入的路径，已显示主目录',
+          'Could not open that path. Showing your home folder.')
+      }
+    }
+  }
+
+  private async loadFolderDirectory(pathValue: string): Promise<boolean> {
+    this.folderBrowserRequestId++
+    const requestId: number = this.folderBrowserRequestId
+    this.folderBrowserLoading = true
+    this.folderBrowserError = ''
+    try {
+      if (this.client === null) {
+        throw new Error(this.t('电脑未连接', 'Computer is not connected'))
+      }
+      const result = await this.client.listDirectories(pathValue)
+      if (requestId !== this.folderBrowserRequestId) {
+        return false
+      }
+      this.folderBrowserPath = result.path !== undefined ? result.path : pathValue
+      this.folderBrowserParent = result.parent !== undefined && result.parent !== null ? result.parent : ''
+      this.folderBrowserRoots = result.roots !== undefined ? result.roots : []
+      this.folderBrowserEntries = result.entries !== undefined ? result.entries : []
+      this.folderBrowserTotal = result.total !== undefined ? result.total : 0
+      this.folderBrowserTruncated = result.truncated === true
+      return true
+    } catch (e) {
+      if (requestId !== this.folderBrowserRequestId) {
+        return false
+      }
+      this.folderBrowserError = this.gatewayErrorMessage(e as Error)
+      this.folderBrowserEntries = []
+      this.folderBrowserParent = ''
+      this.folderBrowserTotal = 0
+      this.folderBrowserTruncated = false
+      return false
+    } finally {
+      if (requestId === this.folderBrowserRequestId) {
+        this.folderBrowserLoading = false
+      }
+    }
+  }
+
+  private clearFolderBrowserState(): void {
+    this.folderBrowserTarget = ''
+    this.folderBrowserPath = ''
+    this.folderBrowserParent = ''
+    this.folderBrowserRoots = []
+    this.folderBrowserEntries = []
+    this.folderBrowserError = ''
+    this.folderBrowserLoading = false
+    this.folderBrowserTotal = 0
+    this.folderBrowserTruncated = false
+  }
+
+  private closeFolderBrowser(): void {
+    this.folderBrowserRequestId++
+    this.showFolderBrowser = false
+    this.clearFolderBrowserState()
+  }
+
+  private chooseFolderBrowserCurrent(): void {
+    if (this.folderBrowserLoading || this.folderBrowserPath.length === 0) {
+      return
+    }
+    const target: string = this.folderBrowserTarget
+    const selectedPath: string = this.folderBrowserPath
+    this.folderBrowserRequestId++
+    this.showFolderBrowser = false
+    this.clearFolderBrowserState()
+    if (target === 'add') {
+      this.workspacePathDraft = selectedPath
+      this.workspaceAddError = ''
+    } else if (target === 'edit') {
+      this.addEditingWorkspacePath(selectedPath)
+    }
+  }
+
+  private folderBrowserRootLabel(root: DirectoryRoot): string {
+    if (root.kind === 'home') {
+      return this.t('主目录', 'Home')
+    }
+    return root.name
+  }
+
+  private async selectLauncherIcon(style: string): Promise<void> {
+    if (this.launcherIconBusy || style === this.launcherIconStyle) {
+      return
+    }
+    this.launcherIconBusy = true
+    this.launcherIconError = ''
+    try {
+      await bundleManager.setAlternateIcon(style)
+      this.launcherIconStyle = style
+      await this.store.setString('launcherIconStyle', style)
+      promptAction.showToast({
+        message: style === 'dark' ? this.t('已切换到 Dark 图标', 'Switched to the Dark icon') :
+          this.t('已切换到 Light 图标', 'Switched to the Light icon'),
+        duration: 1600
+      })
+    } catch (e) {
+      this.launcherIconError = this.t('无法更换应用图标：', 'Could not change the app icon: ') +
+        (e as Error).message
+    } finally {
+      this.launcherIconBusy = false
+    }
+  }
+
+  private launcherIconLabel(): string {
+    return this.launcherIconStyle === 'dark' ? this.t('深海夜光', 'Deep sea') :
+      this.t('雾蓝柔光', 'Mist blue')
+  }
+
   private isSessionArchived(sessionId: string): boolean {
     return this.archivedSessionIds.indexOf(sessionId) >= 0
   }
@@ -918,6 +1821,7 @@ struct Index {
     this.pendingImages = []
     this.errorBanner = ''
     this.localRequestImages.clear()
+    this.resetNewChatSelections()
   }
 
   private openSession(session: SessionInfo): void {
@@ -1225,17 +2129,28 @@ struct Index {
       return
     }
     if (this.currentPage !== 'chat') {
-      this.newChat()
+      if (this.activeSessionId.length > 0) {
+        this.newChat()
+      } else {
+        this.currentPage = 'chat'
+        this.resetSidebarModes()
+      }
     }
     this.errorBanner = ''
     this.loading = true
     try {
       if (this.activeSessionId.length === 0) {
-        let workspaceId: string = this.activeWorkspaceId
+        let workspaceId: string = this.newChatWorkspaceId
+        if (workspaceId.length === 0) {
+          workspaceId = this.activeWorkspaceId
+        }
         if (workspaceId.length === 0) {
           workspaceId = this.preferredWorkspaceId()
         }
-        const created: SessionCreateResponse = await client.createSession(workspaceId)
+        const selection: ModelSelection = this.makeModelSelection(this.newChatModelProvider,
+          this.newChatModelId, this.newChatReasoningEffort)
+        const created: SessionCreateResponse = await client.createSession(workspaceId, this.newChatPresetId,
+          selection, this.newChatPermission)
         if (!created.session) {
           throw new Error(this.t('电脑没有返回新会话', 'The computer did not return the new session'))
         }
@@ -2435,6 +3350,54 @@ struct Index {
       return this.t('无法添加工作区，请确认目录存在且可访问',
         'Could not add the workspace. Check that the directory exists and is accessible.')
     }
+    if (error.code === 'workspaces/paths-required') {
+      return this.t('工作区至少需要一个文件夹', 'A workspace needs at least one folder.')
+    }
+    if (error.code === 'workspaces/paths-limit') {
+      return this.t('一个工作区最多挂载 64 个文件夹', 'A workspace can contain at most 64 folders.')
+    }
+    if (error.code === 'workspaces/paths-duplicate') {
+      return this.t('同一个文件夹不能重复添加', 'The same folder cannot be added twice.')
+    }
+    if (error.code === 'workspaces/paths-invalid') {
+      return this.t('文件夹路径无效，请确认目录存在且可访问',
+        'The folder path is invalid. Check that the directory exists and is accessible.')
+    }
+    if (error.code === 'workspaces/paths-unavailable') {
+      return this.t('当前 DSH 不支持编辑工作区文件夹',
+        'This DSH version cannot edit workspace folders.')
+    }
+    if (error.code === 'workspace/default-primary-protected') {
+      return this.t('默认移动对话工作区的主文件夹不能更改',
+        'The main folder of the default mobile workspace cannot be changed.')
+    }
+    if (error.code === 'filesystem/path-invalid') {
+      return this.t('请输入电脑上的绝对文件夹路径', 'Enter an absolute folder path on your computer.')
+    }
+    if (error.code === 'filesystem/directory-unavailable') {
+      return this.t('无法打开该文件夹，请确认目录存在且可访问',
+        'Could not open the folder. Check that it exists and is accessible.')
+    }
+    if (error.code === 'sessions/presets-unavailable' || error.code === 'sessions/models-unavailable' ||
+      error.code === 'sessions/permissions-unavailable') {
+      return this.t('当前 DSH 不支持此对话选项', 'This DSH version does not support this conversation option.')
+    }
+    if (error.code === 'sessions/preset-invalid') {
+      return this.t('所选预设模式不可用', 'The selected preset mode is unavailable.')
+    }
+    if (error.code === 'sessions/permission-invalid') {
+      return this.t('所选对话权限不可用', 'The selected conversation permission is unavailable.')
+    }
+    if (error.code === 'sessions/model-invalid') {
+      return this.t('所选模型或思考强度不可用', 'The selected model or reasoning effort is unavailable.')
+    }
+    if (error.code === 'sessions/permission-not-live') {
+      return this.t('请先打开该对话，再更改权限', 'Open the conversation before changing its permission.')
+    }
+    if (error.code === 'sessions/options-failed') {
+      return this.t('无法应用新对话选项，请确认模型、权限和预设模式仍可用',
+        'Could not apply the new-chat options. Check that the model, permission and preset are still available.')
+    }
     if (error.code === 'workspace/name-conflict') {
       return this.t('已有同名工作区', 'A workspace with this name already exists.')
     }
@@ -2640,8 +3603,8 @@ struct Index {
     }
     if (kind === 'workspace') {
       const title: string = this.workspaceTitleById(targetId)
-      if (action === 'rename') {
-        this.openRenameDialog('workspace', targetId)
+      if (action === 'edit') {
+        this.openWorkspaceEditor(targetId)
       } else if (action === 'archive-all-sessions') {
         this.openConfirmDialog('archive-all', targetId, title)
       } else if (action === 'archive-workspace') {
@@ -3045,6 +4008,9 @@ struct Index {
       if (this.showViewOptions) {
         this.SessionViewOptionsSheet()
       }
+      if (this.showConversationOptions) {
+        this.ConversationOptionsSheet()
+      }
       if (this.showSettings) {
         this.SettingsView()
       }
@@ -3062,6 +4028,12 @@ struct Index {
       }
       if (this.showAddWorkspace) {
         this.AddWorkspaceDialog()
+      }
+      if (this.editingWorkspaceId.length > 0) {
+        this.EditWorkspaceDialog()
+      }
+      if (this.showFolderBrowser) {
+        this.FolderBrowserDialog()
       }
     }
     .width('100%')
@@ -3513,7 +4485,7 @@ struct Index {
           .margin({ left: 14, right: 14 })
         this.RowMenuItem('delete', '删除', 'Delete', 'trash', true)
       } else {
-        this.RowMenuItem('rename', '重命名', 'Rename', 'edit', false)
+        this.RowMenuItem('edit', '编辑工作区', 'Edit workspace', 'edit', false)
         this.RowMenuItem('archive-all-sessions', '归档所有会话', 'Archive all conversations', 'archive', false)
         this.RowMenuItem('archive-workspace', '归档工作区', 'Archive workspace', 'folder', false)
         Divider()
@@ -4439,8 +5411,50 @@ struct Index {
   }
 
   @Builder
+  OptionChip(kind: string) {
+    Row() {
+      Text(this.optionChipLabel(kind))
+        .fontSize(this.fs(12))
+        .fontColor(this.pal().textSecondary)
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .constraintSize({ maxWidth: 260 })
+      this.AppIcon('chevron_down', 12, 'muted')
+    }
+    .padding({ left: 11, right: 8, top: 6, bottom: 6 })
+    .backgroundColor(this.pal().card)
+    .border({ width: 1, color: this.pal().border })
+    .borderRadius(16)
+    .enabled(!this.optionsSheetBusy)
+    .onClick(() => {
+      this.openConversationOptionPage(kind)
+    })
+  }
+
+  @Builder
+  ConversationOptionChips() {
+    Scroll() {
+      Row({ space: 8 }) {
+        if (this.activeSessionId.length === 0) {
+          this.OptionChip('workspace')
+          this.OptionChip('preset')
+        }
+        this.OptionChip('model')
+        this.OptionChip('permission')
+      }
+      .padding({ left: 2, right: 2 })
+    }
+    .width('100%')
+    .constraintSize({ maxWidth: 620 })
+    .scrollable(ScrollDirection.Horizontal)
+    .scrollBar(BarState.Off)
+    .margin({ bottom: 8 })
+  }
+
+  @Builder
   Composer() {
     Column() {
+      this.ConversationOptionChips()
       Column() {
         if (this.pendingImages.length > 0) {
           Scroll() {
@@ -4576,6 +5590,382 @@ struct Index {
   }
 
   @Builder
+  OptionsSheetHeader() {
+    Row() {
+      if (this.conversationOptionsPage === 'main') {
+        Blank()
+          .width(40)
+      } else {
+        Stack({ alignContent: Alignment.Center }) {
+          this.AppIcon('chevron_left', 20, 'primary')
+        }
+        .width(40)
+        .height(40)
+        .borderRadius(20)
+        .accessibilityText(this.t('返回', 'Back'))
+        .onClick(() => {
+          this.optionsPageBack()
+        })
+      }
+      Text(this.optionsSheetTitle())
+        .fontSize(this.fs(18))
+        .fontWeight(FontWeight.Medium)
+        .fontColor(this.pal().text)
+        .layoutWeight(1)
+        .textAlign(TextAlign.Center)
+      Text(this.t('完成', 'Done'))
+        .fontSize(this.fs(14))
+        .fontColor(this.optionsSheetBusy ? this.pal().textMuted : this.pal().accent)
+        .padding(8)
+        .onClick(() => {
+          this.closeConversationOptions()
+        })
+    }
+    .width('100%')
+    .height(48)
+    .padding({ left: 10, right: 10 })
+    .alignItems(VerticalAlign.Center)
+  }
+
+  @Builder
+  OptionsSummaryRow(kind: string, label: string, value: string) {
+    Row() {
+      Column() {
+        Text(label)
+          .fontSize(this.fs(12))
+          .fontColor(this.pal().textMuted)
+          .width('100%')
+        Text(value)
+          .fontSize(this.fs(16))
+          .fontWeight(FontWeight.Medium)
+          .fontColor(this.pal().text)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .width('100%')
+          .margin({ top: 2 })
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
+      this.AppIcon('chevron_right', 16, 'muted')
+    }
+    .width('100%')
+    .padding({ left: 14, right: 12, top: 12, bottom: 12 })
+    .backgroundColor(this.pal().card)
+    .borderRadius(16)
+    .margin({ bottom: 8 })
+    .enabled(!this.optionsSheetBusy)
+    .onClick(() => {
+      if (!this.optionsSheetBusy) {
+        this.conversationOptionsPage = kind
+        this.optionsSheetError = ''
+      }
+    })
+  }
+
+  @Builder
+  OptionsChoiceRow(kind: string, value: string, title: string, detail: string,
+    selected: boolean, enabled: boolean) {
+    Column() {
+      Row() {
+        Text(title)
+          .fontSize(this.fs(15))
+          .fontWeight(selected ? FontWeight.Medium : FontWeight.Regular)
+          .fontColor(enabled ? this.pal().text : this.pal().textMuted)
+          .layoutWeight(1)
+        if (selected) {
+          this.AppIcon('check', 18, 'accent')
+        }
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+      if (detail.length > 0) {
+        Text(detail)
+          .fontSize(this.fs(12))
+          .lineHeight(this.fs(18))
+          .fontColor(this.pal().textMuted)
+          .width('100%')
+          .margin({ top: 4 })
+      }
+    }
+    .width('100%')
+    .padding({ left: 14, right: 12, top: 11, bottom: 11 })
+    .backgroundColor(selected ? this.pal().accentSoft : this.pal().card)
+    .borderRadius(16)
+    .margin({ bottom: 7 })
+    .enabled(enabled && !this.optionsSheetBusy)
+    .opacity(enabled ? 1 : 0.5)
+    .onClick(() => {
+      if (enabled && !this.optionsSheetBusy) {
+        this.onOptionsChoice(kind, value)
+      }
+    })
+  }
+
+  @Builder
+  ModelChoiceRow(provider: string, model: ModelCatalogModel) {
+    Column() {
+      Row() {
+        Text(model.name)
+          .fontSize(this.fs(15))
+          .fontWeight(this.modelChoiceSelected(provider, model.id) ? FontWeight.Medium : FontWeight.Regular)
+          .fontColor(this.pal().text)
+          .layoutWeight(1)
+        if (model.badge !== undefined && model.badge.length > 0) {
+          Text(model.badge)
+            .fontSize(this.fs(10))
+            .fontColor(this.pal().accent)
+            .backgroundColor(this.pal().accentSoft)
+            .borderRadius(8)
+            .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+            .margin({ left: 8 })
+        }
+        if (this.modelChoiceSelected(provider, model.id)) {
+          this.AppIcon('check', 18, 'accent')
+        }
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+      if (model.description !== undefined && model.description.length > 0) {
+        Text(model.description)
+          .fontSize(this.fs(12))
+          .lineHeight(this.fs(18))
+          .fontColor(this.pal().textMuted)
+          .width('100%')
+          .margin({ top: 4 })
+      }
+    }
+    .width('100%')
+    .padding({ left: 14, right: 12, top: 11, bottom: 11 })
+    .backgroundColor(this.modelChoiceSelected(provider, model.id) ? this.pal().accentSoft : this.pal().card)
+    .borderRadius(16)
+    .margin({ bottom: 7 })
+    .enabled(!this.optionsSheetBusy)
+    .onClick(() => {
+      if (!this.optionsSheetBusy) {
+        this.chooseModelOption(provider, model.id, model.name)
+      }
+    })
+  }
+
+  @Builder
+  OptionsMainPage() {
+    Scroll() {
+      Column() {
+        if (this.activeSessionId.length === 0) {
+          this.OptionsSummaryRow('workspace', this.t('工作区', 'Workspace'), this.newChatWorkspaceLabel())
+          this.OptionsSummaryRow('preset', this.t('预设模式', 'Preset mode'), this.newChatPresetLabel())
+        }
+        this.OptionsSummaryRow('model', this.t('模型', 'Model'), this.currentModelLabel())
+        this.OptionsSummaryRow('permission', this.t('权限', 'Permission'), this.currentPermissionLabel())
+        Text(this.optionsMainNote())
+          .fontSize(this.fs(12))
+          .lineHeight(this.fs(18))
+          .fontColor(this.pal().textMuted)
+          .width('100%')
+          .padding({ left: 6, right: 6, top: 8 })
+      }
+      .width('100%')
+      .padding({ bottom: 18 })
+    }
+    .layoutWeight(1)
+    .align(Alignment.Top)
+    .width('100%')
+    .scrollBar(BarState.Off)
+  }
+
+  @Builder
+  OptionsWorkspacePage() {
+    Scroll() {
+      Column() {
+        if (this.workspaces.length === 0) {
+          Text(this.t('没有可用的工作区', 'No workspaces are available.'))
+            .fontSize(this.fs(13))
+            .fontColor(this.pal().textSecondary)
+            .padding(16)
+        }
+        ForEach(this.workspaces, (workspace: WorkspaceInfo) => {
+          this.OptionsChoiceRow('workspace', workspace.id, workspace.title, workspace.path,
+            workspace.id === this.newChatWorkspaceId, true)
+        }, (workspace: WorkspaceInfo): string => workspace.id)
+      }
+      .width('100%')
+      .padding({ top: 4, bottom: 18 })
+    }
+    .layoutWeight(1)
+    .align(Alignment.Top)
+    .width('100%')
+    .scrollBar(BarState.Off)
+  }
+
+  @Builder
+  OptionsPresetPage() {
+    Scroll() {
+      Column() {
+        if (this.presetItems().length === 0) {
+          Text(this.t('当前 DSH 没有可用的预设模式', 'No preset modes are available in DSH right now.'))
+            .fontSize(this.fs(13))
+            .fontColor(this.pal().textSecondary)
+            .padding(16)
+        }
+        ForEach(this.presetItems(), (preset: AgentPresetOption) => {
+          this.OptionsChoiceRow('preset', preset.id, preset.name, this.presetOptionDetail(preset),
+            preset.id === this.newChatPresetId, preset.available !== false)
+        }, (preset: AgentPresetOption): string => preset.id)
+      }
+      .width('100%')
+      .padding({ top: 4, bottom: 18 })
+    }
+    .layoutWeight(1)
+    .align(Alignment.Top)
+    .width('100%')
+    .scrollBar(BarState.Off)
+  }
+
+  @Builder
+  OptionsModelPage() {
+    Scroll() {
+      Column() {
+        if (this.modelGroups().length === 0) {
+          Text(this.t('当前 DSH 没有可用的模型', 'No models are available in DSH right now.'))
+            .fontSize(this.fs(13))
+            .fontColor(this.pal().textSecondary)
+            .padding(16)
+        }
+        ForEach(this.modelGroups(), (group: ModelProviderGroup) => {
+          Text(group.name)
+            .fontSize(this.fs(12))
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.pal().textMuted)
+            .width('100%')
+            .padding({ left: 4, top: 10, bottom: 6 })
+          ForEach(this.modelModels(group), (model: ModelCatalogModel) => {
+            this.ModelChoiceRow(group.id, model)
+          }, (model: ModelCatalogModel): string => group.id + ':' + model.id)
+        }, (group: ModelProviderGroup): string => group.id)
+      }
+      .width('100%')
+      .padding({ top: 4, bottom: 18 })
+    }
+    .layoutWeight(1)
+    .align(Alignment.Top)
+    .width('100%')
+    .scrollBar(BarState.Off)
+  }
+
+  @Builder
+  OptionsEffortPage() {
+    Scroll() {
+      Column() {
+        Text(this.t('选择这个模型使用的思考强度。', 'Choose the reasoning effort for this model.'))
+          .fontSize(this.fs(12))
+          .lineHeight(this.fs(18))
+          .fontColor(this.pal().textMuted)
+          .width('100%')
+          .padding({ left: 4, top: 4, bottom: 10 })
+        this.OptionsChoiceRow('effort', '', this.t('默认', 'Default'),
+          this.t('使用模型的默认思考强度', 'Use the model\'s default reasoning effort'),
+          this.modelDraftEffort.length === 0, true)
+        ForEach(this.modelDraftEfforts(), (effort: ModelReasoningEffort) => {
+          this.OptionsChoiceRow('effort', effort.id, effort.name,
+            effort.description !== undefined ? effort.description : '',
+            this.modelDraftEffort === effort.id, true)
+        }, (effort: ModelReasoningEffort): string => effort.id)
+      }
+      .width('100%')
+      .padding({ top: 4, bottom: 18 })
+    }
+    .layoutWeight(1)
+    .align(Alignment.Top)
+    .width('100%')
+    .scrollBar(BarState.Off)
+  }
+
+  @Builder
+  OptionsPermissionPage() {
+    Scroll() {
+      Column() {
+        ForEach(this.permissionOptions(), (option: PermissionOption) => {
+          this.OptionsChoiceRow('permission', option.value, this.permissionDisplayName(option.value),
+            option.description !== undefined ? option.description : '',
+            this.currentPermissionValue() === option.value, true)
+        }, (option: PermissionOption): string => option.value)
+        Text(this.t('权限由电脑上的 DSH 执行；“完全访问”会跳过审批，请谨慎选择。',
+          'Permissions are enforced by DSH on your computer. "Full access" skips approvals; choose it carefully.'))
+          .fontSize(this.fs(12))
+          .lineHeight(this.fs(18))
+          .fontColor(this.pal().textMuted)
+          .width('100%')
+          .padding({ left: 4, right: 4, top: 8 })
+      }
+      .width('100%')
+      .padding({ top: 4, bottom: 18 })
+    }
+    .layoutWeight(1)
+    .align(Alignment.Top)
+    .width('100%')
+    .scrollBar(BarState.Off)
+  }
+
+  @Builder
+  ConversationOptionsSheet() {
+    Stack({ alignContent: Alignment.Bottom }) {
+      Column()
+        .width('100%')
+        .height('100%')
+        .backgroundColor(this.pal().scrim)
+        .onClick(() => {
+          this.closeConversationOptions()
+        })
+      Column() {
+        this.OptionsSheetHeader()
+        if (this.conversationOptionsLoading) {
+          Row() {
+            LoadingProgress()
+              .width(20)
+              .height(20)
+              .color(this.pal().accent)
+            Text(this.t('读取对话选项…', 'Loading conversation options…'))
+              .fontSize(this.fs(12))
+              .fontColor(this.pal().textSecondary)
+              .margin({ left: 8 })
+          }
+          .width('100%')
+          .padding({ left: 8, right: 8, top: 2, bottom: 6 })
+        }
+        if (this.optionsSheetError.length > 0) {
+          Text(this.optionsSheetError)
+            .fontSize(this.fs(12))
+            .lineHeight(this.fs(18))
+            .fontColor(this.pal().danger)
+            .width('100%')
+            .padding({ left: 8, right: 8, top: 4, bottom: 6 })
+        }
+        if (this.conversationOptionsPage === 'workspace') {
+          this.OptionsWorkspacePage()
+        } else if (this.conversationOptionsPage === 'preset') {
+          this.OptionsPresetPage()
+        } else if (this.conversationOptionsPage === 'model') {
+          this.OptionsModelPage()
+        } else if (this.conversationOptionsPage === 'effort') {
+          this.OptionsEffortPage()
+        } else if (this.conversationOptionsPage === 'permission') {
+          this.OptionsPermissionPage()
+        } else {
+          this.OptionsMainPage()
+        }
+      }
+      .width('100%')
+      .height('78%')
+      .constraintSize({ maxWidth: 620 })
+      .padding({ left: 18, right: 18, top: 8, bottom: 18 })
+      .backgroundColor(this.pal().settingsBg)
+      .borderRadius({ topLeft: 26, topRight: 26 })
+    }
+    .width('100%')
+    .height('100%')
+  }
+
+  @Builder
   SessionViewOptionsSheet() {
     Stack({ alignContent: Alignment.Bottom }) {
       Column()
@@ -4660,12 +6050,15 @@ struct Index {
     if (kind === 'font') {
       return this.fontLevelLabel()
     }
+    if (kind === 'launcherIcon') {
+      return this.launcherIconLabel()
+    }
     if (kind === 'refresh') {
       return this.refreshing ? this.t('刷新中…', 'Refreshing…') :
         (this.online ? this.t('在线', 'Online') : this.t('离线', 'Offline'))
     }
     if (kind === 'version') {
-      return '0.4.0-alpha.1'
+      return '0.5.0-alpha.1'
     }
     return ''
   }
@@ -4717,6 +6110,10 @@ struct Index {
       } else if (kind === 'font') {
         this.showAppearanceMenu = false
         this.settingsPage = 'font'
+      } else if (kind === 'launcherIcon') {
+        this.showAppearanceMenu = false
+        this.launcherIconError = ''
+        this.settingsPage = 'icon'
       } else if (kind === 'devices') {
         this.showAppearanceMenu = false
         this.settingsPage = 'devices'
@@ -4782,6 +6179,8 @@ struct Index {
     Column() {
       if (this.settingsPage === 'font') {
         this.FontSizePage()
+      } else if (this.settingsPage === 'icon') {
+        this.IconPage()
       } else if (this.settingsPage === 'devices') {
         this.DevicesPage()
       } else if (this.settingsPage === 'help') {
@@ -4906,6 +6305,7 @@ struct Index {
             Column() {
               this.SettingRow('language', '语言', 'Language', 'language', false, false)
               this.SettingRow('sun', '外观', 'Appearance', 'appearance', false, false)
+              this.SettingRow('workspace', '应用图标', 'App icon', 'launcherIcon', false, false)
               this.SettingRow('font', '字体大小', 'Font size', 'font', true, false)
             }
             .width('100%')
@@ -4963,6 +6363,118 @@ struct Index {
     }
     .width('100%')
     .height('100%')
+    .backgroundColor(this.pal().settingsBg)
+  }
+
+  @Builder
+  IconChoice(style: string, icon: Resource, prefix: string, titleZh: string, titleEn: string,
+    descZh: string, descEn: string) {
+    Row() {
+      Image(icon)
+        .width(84)
+        .height(84)
+        .borderRadius(20)
+        .objectFit(ImageFit.Contain)
+      Column() {
+        Text(prefix + ' · ' + this.t(titleZh, titleEn))
+          .fontSize(this.fs(16))
+          .fontWeight(FontWeight.Medium)
+          .fontColor(this.pal().text)
+          .width('100%')
+        Text(this.t(descZh, descEn))
+          .fontSize(this.fs(12))
+          .lineHeight(this.fs(18))
+          .fontColor(this.pal().textSecondary)
+          .width('100%')
+          .margin({ top: 5 })
+      }
+      .layoutWeight(1)
+      .alignItems(HorizontalAlign.Start)
+      .margin({ left: 14 })
+      if (style === this.launcherIconStyle) {
+        this.AppIcon('check_circle', 21, 'accent')
+      } else {
+        this.AppIcon('circle', 21, 'muted')
+      }
+    }
+    .id('icon-choice-' + style)
+    .width('100%')
+    .padding(14)
+    .backgroundColor(this.pal().card)
+    .borderRadius(20)
+    .border({
+      width: style === this.launcherIconStyle ? 2 : 1,
+      color: style === this.launcherIconStyle ? this.pal().accent : this.pal().borderSoft
+    })
+    .margin({ bottom: 12 })
+    .alignItems(VerticalAlign.Center)
+    .enabled(!this.launcherIconBusy)
+    .opacity(this.launcherIconBusy ? 0.65 : 1)
+    .onClick(() => {
+      this.selectLauncherIcon(style)
+    })
+  }
+
+  @Builder
+  IconPage() {
+    Column() {
+      this.SettingsHeader('应用图标', 'App icon', 'back')
+      Scroll() {
+        Column() {
+          Text(this.t('应用图标由 HDSHA 提供，可选择 Light 或 Dark。',
+            'The app icon comes from HDSHA. Choose Light or Dark.'))
+            .fontSize(this.fs(13))
+            .lineHeight(this.fs(20))
+            .fontColor(this.pal().textSecondary)
+            .width('100%')
+            .margin({ top: 4, bottom: 14 })
+          this.IconChoice('light', $r('app.media.app_icon_light'), 'Light', '雾蓝柔光', 'Mist blue',
+            '明亮柔和的浅蓝鲸鱼。', 'A bright, soft light-blue whale.')
+          this.IconChoice('dark', $r('app.media.app_icon_dark'), 'Dark', '深海夜光', 'Deep sea',
+            '深海底色中亮起的冰蓝鲸鱼。', 'An icy-blue whale glowing against the deep sea.')
+          if (this.launcherIconBusy) {
+            Row() {
+              LoadingProgress()
+                .width(20)
+                .height(20)
+                .color(this.pal().accent)
+              Text(this.t('正在更换图标…', 'Changing the icon…'))
+                .fontSize(this.fs(12))
+                .fontColor(this.pal().textSecondary)
+                .margin({ left: 8 })
+            }
+            .width('100%')
+            .padding({ top: 4, bottom: 8 })
+          }
+          if (this.launcherIconError.length > 0) {
+            Text(this.launcherIconError)
+              .fontSize(this.fs(12))
+              .lineHeight(this.fs(18))
+              .fontColor(this.pal().danger)
+              .width('100%')
+              .padding({ top: 4, bottom: 8 })
+          }
+          Text(this.t('选择后，桌面和应用列表中的图标会随之切换；如果系统不支持备用图标，会保留当前图标。',
+            'The launcher and app-list icon will switch after you choose. If alternate icons are not supported, the current icon is kept.'))
+            .fontSize(this.fs(12))
+            .lineHeight(this.fs(18))
+            .fontColor(this.pal().textMuted)
+            .width('100%')
+            .padding({ left: 2, right: 2, top: 4 })
+        }
+        .width('100%')
+        .constraintSize({ maxWidth: 620 })
+        .alignItems(HorizontalAlign.Center)
+        .padding({ left: 20, right: 20, top: 6, bottom: 28 })
+      }
+      .layoutWeight(1)
+      .width('100%')
+      .scrollBar(BarState.Off)
+      .edgeEffect(EdgeEffect.Spring)
+    }
+    .width('100%')
+    .height('100%')
+    .alignItems(HorizontalAlign.Center)
     .backgroundColor(this.pal().settingsBg)
   }
 
@@ -5411,31 +6923,42 @@ struct Index {
           .fontWeight(FontWeight.Medium)
           .fontColor(this.pal().text)
           .margin({ top: 20 })
-        TextInput({
-          text: this.workspacePathDraft,
-          placeholder: this.t('电脑上的目录路径', 'Directory path on your computer')
-        })
-          .id('workspace-path-input')
-          .width('100%')
-          .height(46)
-          .margin({ top: 14 })
-          .fontSize(this.fs(15))
-          .fontColor(this.pal().text)
-          .placeholderColor(this.pal().textMuted)
-          .backgroundColor(this.pal().surfaceSoft)
-          .borderRadius(12)
-          .padding({ left: 12, right: 12 })
-          .enterKeyType(EnterKeyType.Next)
-          .onChange((value: string) => {
-            this.workspacePathDraft = value
-            this.workspaceAddError = ''
+        Row() {
+          TextInput({
+            text: this.workspacePathDraft,
+            placeholder: this.t('电脑上的目录路径', 'Directory path on your computer')
           })
-          .onSubmit(() => {
-            try {
-              this.getUIContext().getFocusController().requestFocus('workspace-title-input')
-            } catch (e) {
-            }
-          })
+            .id('workspace-path-input')
+            .layoutWeight(1)
+            .height(46)
+            .fontSize(this.fs(15))
+            .fontColor(this.pal().text)
+            .placeholderColor(this.pal().textMuted)
+            .backgroundColor(this.pal().surfaceSoft)
+            .borderRadius(12)
+            .padding({ left: 12, right: 12 })
+            .enterKeyType(EnterKeyType.Next)
+            .onChange((value: string) => {
+              this.workspacePathDraft = value
+              this.workspaceAddError = ''
+            })
+            .onSubmit(() => {
+              try {
+                this.getUIContext().getFocusController().requestFocus('workspace-title-input')
+              } catch (e) {
+              }
+            })
+          Text(this.t('浏览', 'Browse'))
+            .fontSize(this.fs(14))
+            .fontColor(this.pal().accent)
+            .padding({ left: 12, right: 4, top: 10, bottom: 10 })
+            .onClick(() => {
+              this.openFolderBrowser('add', this.workspacePathDraft)
+            })
+        }
+        .width('100%')
+        .margin({ top: 14 })
+        .alignItems(VerticalAlign.Center)
         TextInput({
           text: this.workspaceTitleDraft,
           placeholder: this.t('标题（可选）', 'Title (optional)')
@@ -5458,8 +6981,8 @@ struct Index {
           .onSubmit(() => {
             this.submitAddWorkspace()
           })
-        Text(this.t('目录需要先在电脑上存在；标题留空时使用文件夹名。',
-          'The directory must already exist on your computer. Leave the title blank to use the folder name.'))
+        Text(this.t('点击“浏览”查看电脑文件夹，也可以直接填写路径。目录需先存在；标题留空时使用文件夹名。',
+          'Tap Browse to pick a folder on your computer, or enter a path directly. The directory must already exist; leave the title blank to use the folder name.'))
           .fontSize(this.fs(11))
           .lineHeight(this.fs(17))
           .fontColor(this.pal().textMuted)
@@ -5507,6 +7030,427 @@ struct Index {
       .constraintSize({ maxWidth: 430 })
       .margin({ top: 30 })
       .padding({ left: 20, right: 20, top: 0, bottom: 0 })
+      .backgroundColor(this.pal().card)
+      .borderRadius(24)
+      .shadow({ radius: 30, color: this.pal().shadow, offsetY: 10 })
+    }
+    .width('100%')
+    .height('100%')
+  }
+
+  @Builder
+  EditWorkspaceDialog() {
+    Stack({ alignContent: Alignment.Top }) {
+      Column()
+        .width('100%')
+        .height('100%')
+        .backgroundColor(this.pal().scrim)
+        .onClick(() => {
+          this.closeWorkspaceEditor()
+        })
+      Column() {
+        Text(this.t('编辑工作区', 'Edit workspace'))
+          .fontSize(this.fs(18))
+          .fontWeight(FontWeight.Medium)
+          .fontColor(this.pal().text)
+          .margin({ top: 20 })
+        Text(this.t('工作区名称', 'Workspace name'))
+          .fontSize(this.fs(12))
+          .fontColor(this.pal().textMuted)
+          .width('100%')
+          .margin({ top: 14, bottom: 6 })
+        TextInput({
+          text: this.editingWorkspaceTitleDraft,
+          placeholder: this.t('输入工作区名称', 'Enter a workspace name')
+        })
+          .id('workspace-edit-title')
+          .width('100%')
+          .height(46)
+          .fontSize(this.fs(15))
+          .fontColor(this.pal().text)
+          .placeholderColor(this.pal().textMuted)
+          .backgroundColor(this.pal().surfaceSoft)
+          .borderRadius(12)
+          .padding({ left: 12, right: 12 })
+          .onChange((value: string) => {
+            this.editingWorkspaceTitleDraft = value
+            this.editingWorkspaceError = ''
+          })
+        Row() {
+          Text(this.t('文件夹', 'Folders'))
+            .fontSize(this.fs(12))
+            .fontColor(this.pal().textMuted)
+          Blank()
+          Text(this.t('第一个文件夹是主文件夹', 'The first folder is the main folder'))
+            .fontSize(this.fs(10))
+            .fontColor(this.pal().textMuted)
+        }
+        .width('100%')
+        .margin({ top: 14, bottom: 6 })
+        Scroll() {
+          Column() {
+            ForEach(this.editingWorkspacePaths, (pathValue: string, index: number) => {
+              Column() {
+                Row() {
+                  this.AppIcon('folder', 18, 'primary')
+                  Text(pathValue)
+                    .fontSize(this.fs(13))
+                    .fontColor(this.pal().text)
+                    .maxLines(2)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                    .layoutWeight(1)
+                    .margin({ left: 8 })
+                  if (index === 0) {
+                    Text(this.t('主文件夹', 'Main'))
+                      .fontSize(this.fs(10))
+                      .fontColor(this.pal().accent)
+                      .backgroundColor(this.pal().accentSoft)
+                      .borderRadius(8)
+                      .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+                      .margin({ left: 6 })
+                  }
+                }
+                .width('100%')
+                .alignItems(VerticalAlign.Center)
+                if (index > 0) {
+                  Row() {
+                    if (!this.editingWorkspaceIsDefault) {
+                      Text(this.t('设为主文件夹', 'Set as main'))
+                        .fontSize(this.fs(12))
+                        .fontColor(this.pal().accent)
+                        .padding({ left: 8, right: 8, top: 5, bottom: 5 })
+                        .onClick(() => {
+                          this.promoteEditingWorkspacePath(index)
+                        })
+                    }
+                    Text(this.t('移除', 'Remove'))
+                      .fontSize(this.fs(12))
+                      .fontColor(this.pal().danger)
+                      .padding({ left: 8, right: 8, top: 5, bottom: 5 })
+                      .onClick(() => {
+                        this.removeEditingWorkspacePath(index)
+                      })
+                  }
+                  .width('100%')
+                  .justifyContent(FlexAlign.End)
+                  .margin({ top: 2 })
+                }
+              }
+              .width('100%')
+              .padding({ left: 12, right: 10, top: 10, bottom: 8 })
+              .backgroundColor(this.pal().surfaceSoft)
+              .borderRadius(14)
+              .margin({ bottom: 8 })
+            }, (pathValue: string, index: number): string => pathValue + ':' + index)
+          }
+          .width('100%')
+        }
+        .width('100%')
+        .constraintSize({ maxHeight: 220 })
+        .scrollBar(BarState.Off)
+        .margin({ top: 2 })
+        Row() {
+          TextInput({
+            text: this.editingWorkspaceNewPath,
+            placeholder: this.t('添加文件夹路径', 'Add a folder path')
+          })
+            .id('workspace-edit-path')
+            .layoutWeight(1)
+            .height(42)
+            .fontSize(this.fs(13))
+            .fontColor(this.pal().text)
+            .placeholderColor(this.pal().textMuted)
+            .backgroundColor(this.pal().surfaceSoft)
+            .borderRadius(12)
+            .padding({ left: 10, right: 10 })
+            .onChange((value: string) => {
+              this.editingWorkspaceNewPath = value
+              this.editingWorkspaceError = ''
+            })
+            .onSubmit(() => {
+              this.addEditingWorkspacePath(this.editingWorkspaceNewPath)
+            })
+          Text(this.t('浏览', 'Browse'))
+            .fontSize(this.fs(13))
+            .fontColor(this.pal().accent)
+            .padding({ left: 10, right: 4, top: 9, bottom: 9 })
+            .onClick(() => {
+              this.openFolderBrowser('edit', this.editingWorkspaceNewPath)
+            })
+          Text(this.t('添加', 'Add'))
+            .fontSize(this.fs(13))
+            .fontColor(this.pal().accent)
+            .padding({ left: 8, right: 4, top: 9, bottom: 9 })
+            .onClick(() => {
+              this.addEditingWorkspacePath(this.editingWorkspaceNewPath)
+            })
+        }
+        .width('100%')
+        .margin({ top: 8 })
+        .alignItems(VerticalAlign.Center)
+        if (this.editingWorkspaceIsDefault) {
+          Text(this.t('默认移动对话工作区的主文件夹固定，不能设为其他文件夹。',
+            'The main folder of the default mobile workspace is fixed and cannot be changed.'))
+            .fontSize(this.fs(11))
+            .lineHeight(this.fs(17))
+            .fontColor(this.pal().textMuted)
+            .width('100%')
+            .margin({ top: 8 })
+        }
+        if (this.editingWorkspaceError.length > 0) {
+          Text(this.editingWorkspaceError)
+            .fontSize(this.fs(12))
+            .lineHeight(this.fs(18))
+            .fontColor(this.pal().danger)
+            .width('100%')
+            .margin({ top: 8 })
+        }
+        Row() {
+          Text(this.t('取消', 'Cancel'))
+            .fontSize(this.fs(15))
+            .fontColor(this.pal().textSecondary)
+            .textAlign(TextAlign.Center)
+            .layoutWeight(1)
+            .height(52)
+            .onClick(() => {
+              this.closeWorkspaceEditor()
+            })
+          Column()
+            .width(1)
+            .height(42)
+            .backgroundColor(this.pal().borderSoft)
+          Text(this.editingWorkspaceBusy ? this.t('保存中…', 'Saving…') : this.t('保存', 'Save'))
+            .fontSize(this.fs(15))
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.editingWorkspaceBusy ? this.pal().textMuted : this.pal().accent)
+            .textAlign(TextAlign.Center)
+            .layoutWeight(1)
+            .height(52)
+            .onClick(() => {
+              this.submitWorkspaceEdit()
+            })
+        }
+        .width('100%')
+        .height(52)
+        .margin({ top: 14 })
+        .border({ width: { top: 1 }, color: this.pal().borderSoft })
+      }
+      .width('90%')
+      .constraintSize({ maxWidth: 540 })
+      .margin({ top: 24 })
+      .padding({ left: 20, right: 20, top: 0, bottom: 0 })
+      .backgroundColor(this.pal().card)
+      .borderRadius(24)
+      .shadow({ radius: 30, color: this.pal().shadow, offsetY: 10 })
+    }
+    .width('100%')
+    .height('100%')
+  }
+
+  @Builder
+  FolderBrowserDialog() {
+    Stack({ alignContent: Alignment.Center }) {
+      Column()
+        .width('100%')
+        .height('100%')
+        .backgroundColor(this.pal().scrim)
+        .onClick(() => {
+          this.closeFolderBrowser()
+        })
+      Column() {
+        Row() {
+          Text(this.t('选择文件夹', 'Choose folder'))
+            .fontSize(this.fs(18))
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.pal().text)
+            .layoutWeight(1)
+          Stack({ alignContent: Alignment.Center }) {
+            this.AppIcon('close', 17, 'secondary')
+          }
+          .width(36)
+          .height(36)
+          .borderRadius(18)
+          .accessibilityText(this.t('关闭', 'Close'))
+          .onClick(() => {
+            this.closeFolderBrowser()
+          })
+        }
+        .width('100%')
+        .height(54)
+        .alignItems(VerticalAlign.Center)
+        Row() {
+          this.AppIcon('folder', 15, 'muted')
+          Text(this.folderBrowserPath.length > 0 ? this.folderBrowserPath :
+            this.t('主目录', 'Home'))
+            .fontSize(this.fs(12))
+            .fontColor(this.pal().textSecondary)
+            .maxLines(2)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .layoutWeight(1)
+            .margin({ left: 6 })
+        }
+        .width('100%')
+        .padding({ left: 2, right: 2, top: 4, bottom: 8 })
+        .alignItems(VerticalAlign.Top)
+        Scroll() {
+          Row({ space: 8 }) {
+            ForEach(this.folderBrowserRoots, (root: DirectoryRoot) => {
+              Text(this.folderBrowserRootLabel(root))
+                .fontSize(this.fs(12))
+                .fontColor(this.pal().textSecondary)
+                .padding({ left: 11, right: 11, top: 6, bottom: 6 })
+                .backgroundColor(this.pal().surfaceSoft)
+                .borderRadius(14)
+                .onClick(() => {
+                  this.loadFolderDirectory(root.path)
+                })
+            }, (root: DirectoryRoot): string => root.kind + ':' + root.path)
+          }
+          .padding({ left: 1, right: 1 })
+        }
+        .width('100%')
+        .scrollable(ScrollDirection.Horizontal)
+        .scrollBar(BarState.Off)
+        .margin({ bottom: 4 })
+        Row() {
+          Row() {
+            this.AppIcon('chevron_left', 15, 'primary')
+            Text(this.t('上一级', 'Up'))
+              .fontSize(this.fs(13))
+              .fontColor(this.pal().text)
+              .margin({ left: 2 })
+          }
+          .padding({ left: 4, right: 10, top: 6, bottom: 6 })
+          .enabled(this.folderBrowserParent.length > 0 && !this.folderBrowserLoading)
+          .opacity(this.folderBrowserParent.length > 0 && !this.folderBrowserLoading ? 1 : 0.4)
+          .onClick(() => {
+            if (this.folderBrowserParent.length > 0 && !this.folderBrowserLoading) {
+              this.loadFolderDirectory(this.folderBrowserParent)
+            }
+          })
+          Blank()
+          Text(this.t('仅显示文件夹', 'Folders only'))
+            .fontSize(this.fs(11))
+            .fontColor(this.pal().textMuted)
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
+        .padding({ top: 2, bottom: 2 })
+        if (this.folderBrowserError.length > 0) {
+          Row() {
+            Text(this.folderBrowserError)
+              .fontSize(this.fs(12))
+              .lineHeight(this.fs(18))
+              .fontColor(this.pal().danger)
+              .layoutWeight(1)
+            if (this.folderBrowserEntries.length === 0) {
+              Text(this.t('主目录', 'Home'))
+                .fontSize(this.fs(13))
+                .fontColor(this.pal().accent)
+                .padding({ left: 10, right: 4, top: 6, bottom: 6 })
+                .onClick(() => {
+                  this.loadFolderDirectory('')
+                })
+            }
+          }
+          .width('100%')
+          .padding({ top: 4, bottom: 4 })
+        }
+        if (this.folderBrowserLoading) {
+          Column() {
+            LoadingProgress()
+              .width(28)
+              .height(28)
+              .color(this.pal().accent)
+          }
+          .width('100%')
+          .layoutWeight(1)
+          .justifyContent(FlexAlign.Center)
+          .alignItems(HorizontalAlign.Center)
+        } else if (this.folderBrowserEntries.length === 0) {
+          Column() {
+            Text(this.t('这里没有子文件夹', 'No subfolders here'))
+              .fontSize(this.fs(13))
+              .fontColor(this.pal().textSecondary)
+          }
+          .width('100%')
+          .layoutWeight(1)
+          .justifyContent(FlexAlign.Center)
+          .alignItems(HorizontalAlign.Center)
+        } else {
+          List() {
+            ForEach(this.folderBrowserEntries, (entry: DirectoryEntry) => {
+              ListItem() {
+                Row() {
+                  this.AppIcon('folder', 19, 'secondary')
+                  Text(entry.name)
+                    .fontSize(this.fs(15))
+                    .fontColor(this.pal().text)
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                    .layoutWeight(1)
+                    .margin({ left: 10 })
+                  this.AppIcon('chevron_right', 14, 'muted')
+                }
+                .width('100%')
+                .height(48)
+                .padding({ left: 12, right: 10 })
+                .alignItems(VerticalAlign.Center)
+                .onClick(() => {
+                  this.loadFolderDirectory(entry.path)
+                })
+              }
+            }, (entry: DirectoryEntry): string => entry.path)
+          }
+          .width('100%')
+          .layoutWeight(1)
+          .scrollBar(BarState.Off)
+          .edgeEffect(EdgeEffect.Spring)
+        }
+        if (this.folderBrowserTruncated) {
+          Text(this.t('文件夹过多，仅显示前 500 个', 'Too many folders; showing the first 500.'))
+            .fontSize(this.fs(11))
+            .fontColor(this.pal().textMuted)
+            .width('100%')
+            .padding({ top: 4, bottom: 2 })
+        }
+        Row() {
+          Text(this.t('取消', 'Cancel'))
+            .fontSize(this.fs(15))
+            .fontColor(this.pal().textSecondary)
+            .textAlign(TextAlign.Center)
+            .layoutWeight(1)
+            .height(52)
+            .onClick(() => {
+              this.closeFolderBrowser()
+            })
+          Column()
+            .width(1)
+            .height(42)
+            .backgroundColor(this.pal().borderSoft)
+          Text(this.t('选择此文件夹', 'Choose this folder'))
+            .id('folder-browser-select')
+            .fontSize(this.fs(15))
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.folderBrowserLoading || this.folderBrowserPath.length === 0 ?
+              this.pal().textMuted : this.pal().accent)
+            .textAlign(TextAlign.Center)
+            .layoutWeight(1)
+            .height(52)
+            .enabled(!this.folderBrowserLoading && this.folderBrowserPath.length > 0)
+            .onClick(() => {
+              this.chooseFolderBrowserCurrent()
+            })
+        }
+        .width('100%')
+        .height(52)
+        .margin({ top: 8 })
+        .border({ width: { top: 1 }, color: this.pal().borderSoft })
+      }
+      .width('88%')
+      .height('78%')
+      .constraintSize({ maxWidth: 560 })
+      .padding({ left: 18, right: 18, top: 4, bottom: 0 })
       .backgroundColor(this.pal().card)
       .borderRadius(24)
       .shadow({ radius: 30, color: this.pal().shadow, offsetY: 10 })

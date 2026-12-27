@@ -1,6 +1,6 @@
 import { createServer } from 'node:http'
 import { existsSync, mkdirSync, appendFileSync, renameSync, statSync } from 'node:fs'
-import { mkdir, readFile } from 'node:fs/promises'
+import { mkdir, readFile, readdir, realpath } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { randomBytes, randomUUID } from 'node:crypto'
@@ -333,10 +333,18 @@ export class HarmonyGateway {
     }
     if (parts[1] === 'workspaces' && parts.length === 4 && method === 'POST') {
       const workspaceId = parts[2]
+      if (parts[3] === 'edit') return this.handleWorkspaceEdit(req, res, workspaceId)
       if (parts[3] === 'rename') return this.handleWorkspaceRename(req, res, workspaceId)
       if (parts[3] === 'archive-all-sessions') return this.handleWorkspaceArchiveAll(req, res, workspaceId)
       if (parts[3] === 'archive') return this.handleWorkspaceArchive(req, res, workspaceId)
       if (parts[3] === 'delete') return this.handleWorkspaceDelete(req, res, workspaceId)
+    }
+    if (parts[1] === 'options' && parts.length === 2 && method === 'GET') {
+      return this.sendJson(res, 200, await this.conversationOptions())
+    }
+    if (parts[1] === 'fs' && parts[2] === 'directories' && parts.length === 3 && method === 'GET') {
+      const directory = await this.listDirectory(url.searchParams.get('path') || '')
+      return this.sendJson(res, 200, { ok: true, ...directory })
     }
     if (parts[1] === 'device' && parts[2] === 'revoke' && parts.length === 3 && method === 'POST') {
       await this.store.revokeDevice(device.id)
@@ -410,6 +418,12 @@ export class HarmonyGateway {
       if (parts[3] === 'delete' && parts.length === 4 && method === 'POST') {
         return this.handleSessionDelete(req, res, sessionId)
       }
+      if (parts[3] === 'model' && parts.length === 4 && method === 'POST') {
+        return this.handleSessionModel(req, res, sessionId)
+      }
+      if (parts[3] === 'permission' && parts.length === 4 && method === 'POST') {
+        return this.handleSessionPermission(req, res, sessionId)
+      }
     }
     throw new HttpError(404, 'gateway/not-found', '接口不存在')
   }
@@ -424,6 +438,131 @@ export class HarmonyGateway {
       if (ctx && ctx.settings && typeof ctx.settings.describe === 'function') return ctx.settings
     } catch {}
     return null
+  }
+
+  service(name) {
+    const ctx = this.ctx
+    try {
+      if (ctx && typeof ctx.get === 'function') {
+        const value = ctx.get(name)
+        if (value) return value
+      }
+    } catch {}
+    try {
+      return ctx ? ctx[name] : null
+    } catch {
+      return null
+    }
+  }
+
+  async conversationOptions() {
+    const result = {
+      ok: true,
+      defaultWorkspaceId: this.defaultWorkspace ? this.defaultWorkspace.id : '',
+      presets: { available: false, items: [] },
+      permissions: { available: false, options: [], defaultPreset: '' },
+      models: { available: false, default: null, groups: [], failures: [] },
+    }
+
+    const presets = this.service('agentPresets')
+    if (presets && (typeof presets.remoteExportList === 'function' || typeof presets.list === 'function')) {
+      try {
+        const roster = typeof presets.remoteExportList === 'function'
+          ? await presets.remoteExportList()
+          : { presets: await presets.list() }
+        result.presets = {
+          available: true,
+          items: (roster && Array.isArray(roster.presets) ? roster.presets : []).map(item => ({
+            id: String(item.id),
+            name: typeof item.name === 'string' && item.name ? item.name : String(item.id),
+            description: typeof item.description === 'string' ? item.description : '',
+            isDefault: item.isDefault === true,
+            available: item.broken === undefined,
+          })),
+        }
+      } catch (error) {
+        this.log('warn', 'could not read agent presets', error?.message || String(error))
+      }
+    }
+
+    const permissionPresets = this.service('permissionPresets')
+    if (permissionPresets && typeof permissionPresets.catalog === 'function') {
+      try {
+        const catalog = permissionPresets.catalog()
+        result.permissions = {
+          available: true,
+          options: Array.isArray(catalog && catalog.options) ? catalog.options : [],
+          defaultPreset: catalog && typeof catalog.defaultPreset === 'string' ? catalog.defaultPreset : '',
+        }
+      } catch (error) {
+        this.log('warn', 'could not read permission presets', error?.message || String(error))
+      }
+    }
+
+    const modelController = this.service('modelController')
+    if (modelController && typeof modelController.catalog === 'function') {
+      try {
+        const catalog = await modelController.catalog()
+        result.models = {
+          available: true,
+          default: catalog && catalog.default ? catalog.default : null,
+          groups: Array.isArray(catalog && catalog.groups) ? catalog.groups : [],
+          failures: Array.isArray(catalog && catalog.failures) ? catalog.failures : [],
+        }
+      } catch (error) {
+        this.log('warn', 'could not read model catalog', error?.message || String(error))
+      }
+    }
+
+    return result
+  }
+
+  directoryRoots() {
+    const roots = [{ kind: 'home', name: path.basename(os.homedir()) || 'Home', path: os.homedir() }]
+    if (process.platform === 'win32') {
+      for (let code = 65; code <= 90; code += 1) {
+        const drive = `${String.fromCharCode(code)}:\\`
+        if (existsSync(drive)) roots.push({ kind: 'drive', name: drive.slice(0, 2), path: drive })
+      }
+    } else {
+      roots.push({ kind: 'root', name: '/', path: '/' })
+    }
+    return roots
+  }
+
+  async listDirectory(requestedPath) {
+    const requested = typeof requestedPath === 'string' && requestedPath.trim()
+      ? requestedPath.trim()
+      : os.homedir()
+    if (!path.isAbsolute(requested)) {
+      throw new HttpError(400, 'filesystem/path-invalid', '文件夹路径必须是绝对路径')
+    }
+    let directory
+    try {
+      directory = await realpath(requested)
+      if (!statSync(directory).isDirectory()) throw new Error('not a directory')
+    } catch {
+      throw new HttpError(400, 'filesystem/directory-unavailable', '无法打开该文件夹')
+    }
+    let items
+    try {
+      items = await readdir(directory, { withFileTypes: true })
+    } catch {
+      throw new HttpError(400, 'filesystem/directory-unavailable', '无法打开该文件夹')
+    }
+    const all = items
+      .filter(item => item.isDirectory())
+      .map(item => ({ name: item.name, path: path.join(directory, item.name) }))
+      .sort((left, right) => left.name.localeCompare(right.name, undefined, { sensitivity: 'base' }))
+    const root = path.parse(directory).root
+    return {
+      path: directory,
+      parent: directory !== root ? path.dirname(directory) : null,
+      roots: this.directoryRoots(),
+      entries: all.slice(0, 500),
+      total: all.length,
+      truncated: all.length > 500,
+    }
   }
 
   // DSH's own HTTP server is created before HMR starts a load transaction, but
@@ -633,14 +772,18 @@ export class HarmonyGateway {
     const all = this.ctx.workspaceRegistry.list()
     const archived = await this.archivedWorkspaceIds()
     const list = all.filter(workspace => !archived.has(String(workspace.id)))
-    return list.map(workspace => ({
-      id: workspace.id,
-      title: workspace.title,
-      path: this.workspaceMainDirectory(workspace),
-      isDefault: workspace.id === this.defaultWorkspace?.id,
-      sessionIds: Array.isArray(workspace.sessionIds) ? [...workspace.sessionIds] : [],
-      parentId: this.workspaceParentId(workspace, list),
-    }))
+    return list.map(workspace => {
+      const paths = this.workspaceDirectories(workspace)
+      return {
+        id: workspace.id,
+        title: workspace.title,
+        path: paths[0] || this.workspaceMainDirectory(workspace),
+        paths,
+        isDefault: workspace.id === this.defaultWorkspace?.id,
+        sessionIds: Array.isArray(workspace.sessionIds) ? [...workspace.sessionIds] : [],
+        parentId: this.workspaceParentId(workspace, list),
+      }
+    })
   }
 
   workspaceParentId(workspace, list) {
@@ -693,13 +836,38 @@ export class HarmonyGateway {
       if (workspace && archivedWorkspaces.has(String(workspace.id))) continue
       const title = titleFromSummary(summary) || this.titleCache.get(summary.sessionId) || '新对话'
       this.titleCache.set(summary.sessionId, title)
+      const projections = summary.projections && summary.projections.values
+        ? summary.projections.values
+        : {}
+      const modelProjection = projections.modelSelection
+      const currentModel = modelProjection ? (modelProjection.next || modelProjection.lastUsed) : null
+      const model = currentModel && typeof currentModel.provider === 'string' && typeof currentModel.model === 'string'
+        ? {
+            provider: currentModel.provider,
+            model: currentModel.model,
+            ...(typeof currentModel.reasoningEffort === 'string'
+              ? { reasoningEffort: currentModel.reasoningEffort }
+              : {}),
+          }
+        : undefined
+      const permission = projections.permissions && typeof projections.permissions.currentValue === 'string'
+        ? projections.permissions.currentValue
+        : undefined
+      const preset = typeof projections.agentPreset === 'string'
+        ? projections.agentPreset
+        : (typeof summary.agentPreset === 'string' ? summary.agentPreset : undefined)
       rows.push({
         id: summary.sessionId,
         title,
         workspaceId: workspace ? workspace.id : '',
         running: summary.running === true,
         updatedAt: Number(summary.updatedAt) || 0,
-        preset: typeof summary.agentPreset === 'string' ? summary.agentPreset : undefined,
+        preset,
+        ...(model ? { model } : {}),
+        ...(permission ? { permission } : {}),
+        ...(typeof projections.agentPresetSelectable === 'boolean'
+          ? { presetSelectable: projections.agentPresetSelectable }
+          : {}),
       })
     }
     rows.sort((a, b) => b.updatedAt - a.updatedAt)
@@ -757,6 +925,25 @@ export class HarmonyGateway {
     return typeof workspace.path === 'string' ? workspace.path : ''
   }
 
+  workspaceDirectories(workspace) {
+    if (!workspace) return []
+    const environments = this.ctx.workspaceRegistry && this.ctx.workspaceRegistry.environments
+    if (environments && typeof environments.require === 'function' &&
+      workspace.defaultEnvironmentId !== undefined) {
+      try {
+        const environment = environments.require(workspace.defaultEnvironmentId)
+        const paths = (environment && Array.isArray(environment.resources) ? environment.resources : [])
+          .filter(resource => resource && resource.kind === 'dir' && typeof resource.path === 'string')
+          .map(resource => resource.path)
+        if (paths.length > 0) return paths
+      } catch (error) {
+        this.log('error', `could not read directories of workspace ${workspace.id}`, error?.message || String(error))
+      }
+    }
+    const main = this.workspaceMainDirectory(workspace)
+    return main ? [main] : []
+  }
+
   async handleWorkspaceCreate(req, res) {
     const body = await this.readJson(req)
     const directory = body && typeof body.path === 'string' ? body.path.trim() : ''
@@ -785,6 +972,92 @@ export class HarmonyGateway {
       workspaceId: created.id,
       title: created.title,
       path: this.workspaceMainDirectory(created),
+    })
+  }
+
+  async handleWorkspaceEdit(req, res, workspaceId) {
+    const body = await this.readJson(req)
+    const title = body && typeof body.title === 'string' ? body.title.trim() : ''
+    if (!title) throw new HttpError(400, 'workspaces/title-required', '工作区标题不能为空')
+    const workspace = this.workspaceFor(workspaceId)
+    const existingPaths = this.workspaceDirectories(workspace)
+    const rawPaths = Array.isArray(body.paths) ? body.paths : existingPaths
+    if (rawPaths.length === 0) {
+      throw new HttpError(400, 'workspaces/paths-required', '工作区至少需要一个文件夹')
+    }
+    if (rawPaths.length > 64) {
+      throw new HttpError(400, 'workspaces/paths-limit', '一个工作区最多挂载 64 个文件夹')
+    }
+    const paths = []
+    const seen = new Set()
+    for (const rawPath of rawPaths) {
+      const value = typeof rawPath === 'string' ? rawPath.trim() : ''
+      if (!value || !path.isAbsolute(value)) {
+        throw new HttpError(400, 'workspaces/paths-invalid', '文件夹路径必须是电脑上的绝对路径')
+      }
+      const key = normalizePath(value)
+      if (seen.has(key)) {
+        throw new HttpError(400, 'workspaces/paths-duplicate', '同一个文件夹不能重复添加')
+      }
+      let info
+      try {
+        info = statSync(value)
+      } catch {
+        throw new HttpError(400, 'workspaces/paths-invalid', '无法访问该文件夹，请确认目录存在')
+      }
+      if (!info.isDirectory()) {
+        throw new HttpError(400, 'workspaces/paths-invalid', '所选路径不是文件夹')
+      }
+      seen.add(key)
+      paths.push(value)
+    }
+    if (workspaceId === this.defaultWorkspace.id &&
+      normalizePath(paths[0]) !== normalizePath(this.workspaceMainDirectory(workspace))) {
+      throw new HttpError(409, 'workspace/default-primary-protected', '默认移动对话工作区的主文件夹不能更改')
+    }
+    const registry = this.ctx.workspaceRegistry
+    const environments = registry && registry.environments
+    if (!environments || typeof environments.setResources !== 'function' ||
+      typeof environments.require !== 'function' || workspace.defaultEnvironmentId === undefined) {
+      throw new HttpError(503, 'workspaces/paths-unavailable', '当前 DSH 不支持编辑工作区文件夹')
+    }
+    const titleChanged = workspace.title !== title
+    if (titleChanged && typeof workspace.setTitle !== 'function') {
+      throw new HttpError(503, 'workspaces/rename-unavailable', '当前 DSH 不支持重命名工作区')
+    }
+    let previousResources
+    try {
+      previousResources = environments.require(workspace.defaultEnvironmentId).resources.map(resource => ({ ...resource }))
+    } catch (error) {
+      throw this.registryFailure(error, 'workspaces/paths-unavailable', '无法读取工作区文件夹')
+    }
+    const resources = paths.map(directory => ({ kind: 'dir', path: directory }))
+    try {
+      await environments.setResources(workspace.defaultEnvironmentId, resources)
+    } catch (error) {
+      this.log('warn', 'workspace folders update failed', error?.message || String(error))
+      throw new HttpError(400, 'workspaces/paths-invalid', '无法更新工作区文件夹，请确认目录存在且可访问')
+    }
+    if (titleChanged) {
+      try {
+        await workspace.setTitle(title)
+      } catch (error) {
+        try {
+          await environments.setResources(workspace.defaultEnvironmentId, previousResources)
+        } catch (rollbackError) {
+          this.log('error', 'workspace folders rollback failed', rollbackError?.message || String(rollbackError))
+        }
+        throw this.registryFailure(error, 'workspaces/rename-failed', '重命名工作区失败')
+      }
+    }
+    const updated = this.workspaceFor(workspaceId)
+    const directories = this.workspaceDirectories(updated)
+    return this.sendJson(res, 200, {
+      ok: true,
+      workspaceId,
+      title: updated.title,
+      path: directories[0] || '',
+      paths: directories,
     })
   }
 
@@ -1015,22 +1288,214 @@ export class HarmonyGateway {
     })
   }
 
+  normalizeModelSelection(input) {
+    if (!input || typeof input !== 'object' || Array.isArray(input)) {
+      throw new HttpError(400, 'sessions/model-invalid', '请选择有效的模型')
+    }
+    const provider = typeof input.provider === 'string' ? input.provider.trim() : ''
+    const model = typeof input.model === 'string' ? input.model.trim() : ''
+    if (!provider || !model) {
+      throw new HttpError(400, 'sessions/model-invalid', '请选择有效的模型')
+    }
+    const selection = { provider, model }
+    const effort = typeof input.reasoningEffort === 'string' ? input.reasoningEffort.trim() : ''
+    if (effort) selection.reasoningEffort = effort
+    return selection
+  }
+
   async handleCreateSession(res, body) {
     const workspaceId = typeof body.workspaceId === 'string' && body.workspaceId
       ? body.workspaceId
       : this.defaultWorkspace.id
     const workspace = this.ctx.workspaceRegistry.list().find(item => item.id === workspaceId)
     if (!workspace) throw new HttpError(404, 'workspace/not-found', '工作区不存在')
-    const created = await this.ctx.sessionController.create({ workspaceId: workspace.id })
+    const requestedPreset = typeof body.agentPreset === 'string' ? body.agentPreset.trim() : ''
+    const requestedPermission = typeof body.permission === 'string' ? body.permission.trim() : ''
+    const requestedModel = body.model === undefined ? null : this.normalizeModelSelection(body.model)
+    let options
+    const readOptions = async () => {
+      if (!options) options = await this.conversationOptions()
+      return options
+    }
+    if (requestedPreset) {
+      const snapshot = await readOptions()
+      if (!snapshot.presets.available) {
+        throw new HttpError(503, 'sessions/presets-unavailable', '当前 DSH 不支持选择预设模式')
+      }
+      const preset = snapshot.presets.items.find(item => item.id === requestedPreset && item.available)
+      if (!preset) throw new HttpError(400, 'sessions/preset-invalid', '所选预设模式不可用')
+    }
+    if (requestedPermission) {
+      const snapshot = await readOptions()
+      if (!snapshot.permissions.available) {
+        throw new HttpError(503, 'sessions/permissions-unavailable', '当前 DSH 不支持选择对话权限')
+      }
+      if (!snapshot.permissions.options.some(option => option.value === requestedPermission)) {
+        throw new HttpError(400, 'sessions/permission-invalid', '所选对话权限不可用')
+      }
+    }
+    if (requestedModel) {
+      const snapshot = await readOptions()
+      if (!snapshot.models.available) {
+        throw new HttpError(503, 'sessions/models-unavailable', '当前 DSH 不支持选择模型')
+      }
+      const group = snapshot.models.groups.find(item => item.id === requestedModel.provider)
+      const entry = group && Array.isArray(group.models)
+        ? group.models.find(item => item.id === requestedModel.model)
+        : null
+      if (!entry) throw new HttpError(400, 'sessions/model-invalid', '所选模型不可用')
+      if (requestedModel.reasoningEffort) {
+        const efforts = entry.reasoning && Array.isArray(entry.reasoning.efforts)
+          ? entry.reasoning.efforts
+          : []
+        if (!efforts.some(effort => effort.id === requestedModel.reasoningEffort)) {
+          throw new HttpError(400, 'sessions/model-invalid', '所选思考强度不可用')
+        }
+      }
+    }
+    const createRequest = { workspaceId: workspace.id }
+    if (requestedPreset) createRequest.agentPreset = requestedPreset
+    let created
+    try {
+      created = await this.ctx.sessionController.create(createRequest)
+    } catch (error) {
+      const code = error && typeof error.code === 'string' ? error.code : ''
+      this.log('warn', 'session create failed', `${code || 'unknown'}: ${error?.message || String(error)}`)
+      if (code.startsWith('agent-preset/')) {
+        throw new HttpError(400, 'sessions/preset-invalid', '所选预设模式不可用')
+      }
+      throw new HttpError(500, 'sessions/create-failed', '创建对话失败')
+    }
+    let appliedPermission = ''
+    let appliedModel
+    try {
+      if (requestedPermission) {
+        const permissionPresets = this.service('permissionPresets')
+        if (!permissionPresets || typeof permissionPresets.setPreset !== 'function') {
+          throw new Error('permission service unavailable')
+        }
+        const selected = await permissionPresets.setPreset({
+          sessionId: created.sessionId,
+          preset: requestedPermission,
+        })
+        appliedPermission = selected && typeof selected.currentValue === 'string'
+          ? selected.currentValue
+          : requestedPermission
+      }
+      if (requestedModel) {
+        const selected = await this.ctx.sessionController.selectModel({
+          sessionId: created.sessionId,
+          ...requestedModel,
+        })
+        appliedModel = selected && selected.selected
+          ? this.normalizeModelSelection(selected.selected)
+          : requestedModel
+      }
+    } catch (error) {
+      try {
+        if (this.ctx.workspaceRegistry && typeof this.ctx.workspaceRegistry.deleteSession === 'function') {
+          await this.ctx.workspaceRegistry.deleteSession(created.sessionId)
+        }
+      } catch (cleanupError) {
+        this.log('warn', 'could not clean up newly created session', cleanupError?.message || String(cleanupError))
+      }
+      this.log('warn', 'session options apply failed', error?.message || String(error))
+      const message = /permission service unavailable/i.test(error?.message || '')
+        ? '当前 DSH 不支持选择对话权限'
+        : '无法应用新对话选项，请确认模型、权限和预设模式仍可用'
+      throw new HttpError(400, 'sessions/options-failed', message)
+    }
     const session = {
       id: created.sessionId,
       title: '新对话',
       workspaceId: workspace.id,
       running: false,
       updatedAt: Date.now(),
-      preset: created.agentPreset,
+      preset: created.agentPreset || requestedPreset || undefined,
+      ...(appliedModel ? { model: appliedModel } : {}),
+      ...(appliedPermission ? { permission: appliedPermission } : {}),
     }
     this.sendJson(res, 200, { ok: true, session })
+  }
+
+  async requireVisibleSession(sessionId) {
+    const rows = await this.listSessions()
+    if (!rows.some(session => session.id === sessionId)) {
+      throw new HttpError(404, 'sessions/not-found', '对话不存在')
+    }
+  }
+
+  async handleSessionModel(req, res, sessionId) {
+    await this.requireVisibleSession(sessionId)
+    const selection = this.normalizeModelSelection(await this.readJson(req))
+    const controller = this.ctx.sessionController
+    if (!controller || typeof controller.selectModel !== 'function') {
+      throw new HttpError(503, 'sessions/models-unavailable', '当前 DSH 不支持选择模型')
+    }
+    try {
+      const result = await controller.selectModel({ sessionId, ...selection })
+      const selected = result && result.selected
+        ? this.normalizeModelSelection(result.selected)
+        : selection
+      return this.sendJson(res, 200, { ok: true, sessionId, model: selected })
+    } catch (error) {
+      const code = error && typeof error.code === 'string' ? error.code : ''
+      this.log('warn', 'session model update failed', `${code || 'unknown'}: ${error?.message || String(error)}`)
+      if (code === 'session/not-found') throw new HttpError(404, 'sessions/not-found', '对话不存在')
+      throw new HttpError(400, 'sessions/model-invalid', '无法切换到所选模型')
+    }
+  }
+
+  async handleSessionPermission(req, res, sessionId) {
+    await this.requireVisibleSession(sessionId)
+    const body = await this.readJson(req)
+    const preset = body && typeof body.preset === 'string' ? body.preset.trim() : ''
+    if (!preset) throw new HttpError(400, 'sessions/permission-invalid', '请选择对话权限')
+    const snapshot = await this.conversationOptions()
+    if (!snapshot.permissions.available) {
+      throw new HttpError(503, 'sessions/permissions-unavailable', '当前 DSH 不支持选择对话权限')
+    }
+    if (!snapshot.permissions.options.some(option => option.value === preset)) {
+      throw new HttpError(400, 'sessions/permission-invalid', '所选对话权限不可用')
+    }
+    const permissionPresets = this.service('permissionPresets')
+    if (!permissionPresets || typeof permissionPresets.setPreset !== 'function') {
+      throw new HttpError(503, 'sessions/permissions-unavailable', '当前 DSH 不支持选择对话权限')
+    }
+    let selected
+    let lastError
+    try {
+      selected = await permissionPresets.setPreset({ sessionId, preset })
+    } catch (error) {
+      lastError = error
+      if (/no live session/i.test(error?.message || '')) {
+        try {
+          const agents = this.service('agents')
+          if (agents && typeof agents.resolveAgent === 'function') {
+            const found = await agents.resolveAgent(sessionId)
+            if (found && found.error) throw found.error
+            selected = await permissionPresets.setPreset({ sessionId, preset })
+            lastError = null
+          }
+        } catch (retryError) {
+          lastError = retryError
+        }
+      }
+    }
+    if (!selected) {
+      const notLive = /no live session/i.test(lastError?.message || '')
+      this.log('warn', 'session permission update failed', lastError?.message || String(lastError))
+      throw new HttpError(
+        notLive ? 409 : 400,
+        notLive ? 'sessions/permission-not-live' : 'sessions/permission-invalid',
+        notLive ? '请先打开该对话，再更改权限' : '无法切换到所选对话权限',
+      )
+    }
+    return this.sendJson(res, 200, {
+      ok: true,
+      sessionId,
+      permission: selected && typeof selected.currentValue === 'string' ? selected.currentValue : preset,
+    })
   }
 
   buildPromptContent(body) {
