@@ -12,7 +12,12 @@ import {
   PromptImage,
   PromptResponse,
   SessionActionResponse,
-  SessionCreateResponse
+  SessionCreateResponse,
+  SessionDeleteResponse,
+  SessionRenameResponse,
+  WorkspaceArchiveAllResponse,
+  WorkspaceMutationResponse,
+  WorkspaceRenameResponse
 } from '../model/Models'
 
 export class GatewayError extends Error {
@@ -54,6 +59,10 @@ interface RevokeDeviceRequest {
 interface SessionActionRequest {
   action: string
   sessionIds: string[]
+}
+
+interface TitleRequest {
+  title: string
 }
 
 export function normalizeBaseUrl(input: string): string {
@@ -190,6 +199,62 @@ export class GatewayClient {
       JSON.stringify(body)
     )
     return JSON.parse(text) as SessionActionResponse
+  }
+
+  async renameSession(sessionId: string, title: string): Promise<SessionRenameResponse> {
+    const body: TitleRequest = { title: title }
+    const text: string = await this.request(
+      '/v1/sessions/' + encodeURIComponent(sessionId) + '/rename',
+      http.RequestMethod.POST,
+      JSON.stringify(body)
+    )
+    return JSON.parse(text) as SessionRenameResponse
+  }
+
+  async deleteSession(sessionId: string): Promise<SessionDeleteResponse> {
+    const text: string = await this.request(
+      '/v1/sessions/' + encodeURIComponent(sessionId) + '/delete',
+      http.RequestMethod.POST,
+      '{}'
+    )
+    return JSON.parse(text) as SessionDeleteResponse
+  }
+
+  async renameWorkspace(workspaceId: string, title: string): Promise<WorkspaceRenameResponse> {
+    const body: TitleRequest = { title: title }
+    const text: string = await this.request(
+      '/v1/workspaces/' + encodeURIComponent(workspaceId) + '/rename',
+      http.RequestMethod.POST,
+      JSON.stringify(body)
+    )
+    return JSON.parse(text) as WorkspaceRenameResponse
+  }
+
+  async archiveAllWorkspaceSessions(workspaceId: string): Promise<WorkspaceArchiveAllResponse> {
+    const text: string = await this.request(
+      '/v1/workspaces/' + encodeURIComponent(workspaceId) + '/archive-all-sessions',
+      http.RequestMethod.POST,
+      '{}'
+    )
+    return JSON.parse(text) as WorkspaceArchiveAllResponse
+  }
+
+  async archiveWorkspace(workspaceId: string): Promise<WorkspaceMutationResponse> {
+    const text: string = await this.request(
+      '/v1/workspaces/' + encodeURIComponent(workspaceId) + '/archive',
+      http.RequestMethod.POST,
+      '{}'
+    )
+    return JSON.parse(text) as WorkspaceMutationResponse
+  }
+
+  async deleteWorkspace(workspaceId: string): Promise<WorkspaceMutationResponse> {
+    const text: string = await this.request(
+      '/v1/workspaces/' + encodeURIComponent(workspaceId) + '/delete',
+      http.RequestMethod.POST,
+      '{}'
+    )
+    return JSON.parse(text) as WorkspaceMutationResponse
   }
 
   async revokeDevice(): Promise<void> {

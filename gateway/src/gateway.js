@@ -310,7 +310,7 @@ export class HarmonyGateway {
 
     const device = this.authenticate(req)
     if (parts[1] === 'bootstrap' && method === 'GET') {
-      const workspaces = this.listWorkspaces()
+      const workspaces = await this.listWorkspaces()
       const workspaceLists = this.workspaceLists()
       return this.sendJson(res, 200, {
         ok: true,
@@ -325,7 +325,14 @@ export class HarmonyGateway {
       })
     }
     if (parts[1] === 'workspaces' && method === 'GET') {
-      return this.sendJson(res, 200, { ok: true, workspaces: this.listWorkspaces() })
+      return this.sendJson(res, 200, { ok: true, workspaces: await this.listWorkspaces() })
+    }
+    if (parts[1] === 'workspaces' && parts.length === 4 && method === 'POST') {
+      const workspaceId = parts[2]
+      if (parts[3] === 'rename') return this.handleWorkspaceRename(req, res, workspaceId)
+      if (parts[3] === 'archive-all-sessions') return this.handleWorkspaceArchiveAll(req, res, workspaceId)
+      if (parts[3] === 'archive') return this.handleWorkspaceArchive(req, res, workspaceId)
+      if (parts[3] === 'delete') return this.handleWorkspaceDelete(req, res, workspaceId)
     }
     if (parts[1] === 'device' && parts[2] === 'revoke' && parts.length === 3 && method === 'POST') {
       await this.store.revokeDevice(device.id)
@@ -392,6 +399,12 @@ export class HarmonyGateway {
       }
       if (parts[3] === 'stream' && parts.length === 4 && method === 'GET') {
         return this.handleStream(req, res, sessionId)
+      }
+      if (parts[3] === 'rename' && parts.length === 4 && method === 'POST') {
+        return this.handleSessionRename(req, res, sessionId)
+      }
+      if (parts[3] === 'delete' && parts.length === 4 && method === 'POST') {
+        return this.handleSessionDelete(req, res, sessionId)
       }
     }
     throw new HttpError(404, 'gateway/not-found', '接口不存在')
@@ -598,8 +611,24 @@ export class HarmonyGateway {
     })
   }
 
-  listWorkspaces() {
-    const list = this.ctx.workspaceRegistry.list()
+  async archivedWorkspaceIds() {
+    const registry = this.ctx.workspaceRegistry
+    if (!registry || typeof registry.archivedWorkspacesReadOnly !== 'function') return new Set()
+    try {
+      const result = await registry.archivedWorkspacesReadOnly()
+      const rows = result && Array.isArray(result.archivedWorkspaces) ? result.archivedWorkspaces : []
+      return new Set(rows.map(row => String(row.workspaceId)))
+    } catch (error) {
+      this.log('error', 'workspace archive metadata failed', error?.message || String(error))
+      throw new HttpError(503, 'workspaces/archive-state-unavailable',
+        '无法确认 DSH 已归档工作区，已拒绝返回可能过期的列表')
+    }
+  }
+
+  async listWorkspaces() {
+    const all = this.ctx.workspaceRegistry.list()
+    const archived = await this.archivedWorkspaceIds()
+    const list = all.filter(workspace => !archived.has(String(workspace.id)))
     return list.map(workspace => ({
       id: workspace.id,
       title: workspace.title,
@@ -640,6 +669,7 @@ export class HarmonyGateway {
 
   async listSessions() {
     const workspaces = this.ctx.workspaceRegistry.list()
+    const archivedWorkspaces = await this.archivedWorkspaceIds()
     const bySession = new Map()
     for (const workspace of workspaces) {
       for (const sessionId of workspace.sessionIds || []) bySession.set(sessionId, workspace)
@@ -657,13 +687,13 @@ export class HarmonyGateway {
       if (summary.parentSessionId || summary.origin === 'subagent') continue
       if (summary.blank) continue
       const workspace = bySession.get(summary.sessionId) || byPath.get(normalizePath(summary.cwd))
-      if (!workspace) continue
+      if (workspace && archivedWorkspaces.has(String(workspace.id))) continue
       const title = titleFromSummary(summary) || this.titleCache.get(summary.sessionId) || '新对话'
       this.titleCache.set(summary.sessionId, title)
       rows.push({
         id: summary.sessionId,
         title,
-        workspaceId: workspace.id,
+        workspaceId: workspace ? workspace.id : '',
         running: summary.running === true,
         updatedAt: Number(summary.updatedAt) || 0,
         preset: typeof summary.agentPreset === 'string' ? summary.agentPreset : undefined,
@@ -671,6 +701,185 @@ export class HarmonyGateway {
     }
     rows.sort((a, b) => b.updatedAt - a.updatedAt)
     return rows
+  }
+
+  registryFailure(error, fallbackCode, fallbackMessage) {
+    const name = error && typeof error.name === 'string' ? error.name : ''
+    let code = error && typeof error.code === 'string' && error.code ? error.code : fallbackCode
+    let status = 400
+    let message = error && typeof error.message === 'string' && error.message ? error.message : fallbackMessage
+    if (name === 'WorkspaceActiveSessionError' || code === 'workspace/session-active') {
+      code = 'workspace/session-active'
+      status = 409
+      message = '进行中的对话不能归档，请先停止生成'
+    } else if (name === 'WorkspaceActiveSessionsError' || code === 'workspace/sessions-active') {
+      code = 'workspace/sessions-active'
+      status = 409
+      message = '工作区中有进行中的对话，请先停止生成'
+    } else if (name === 'WorkspaceArchivedSessionPinError' || code === 'sessions/archived') {
+      code = 'sessions/archived'
+      status = 409
+      message = '已归档的对话不能置顶，请先取消归档'
+    } else if (name === 'WorkspaceUnknownSessionError' || code === 'sessions/not-found') {
+      code = 'sessions/not-found'
+      status = 404
+      message = '对话不存在'
+    }
+    return new HttpError(status, code, message)
+  }
+
+  workspaceFor(workspaceId) {
+    const registry = this.ctx.workspaceRegistry
+    const workspace = registry && typeof registry.list === 'function'
+      ? registry.list().find(item => item.id === workspaceId)
+      : undefined
+    if (!workspace) throw new HttpError(404, 'workspace/not-found', '工作区不存在')
+    return workspace
+  }
+
+  async handleSessionRename(req, res, sessionId) {
+    const body = await this.readJson(req)
+    const title = body && typeof body.title === 'string' ? body.title.trim() : ''
+    if (!title) throw new HttpError(400, 'sessions/title-required', '标题不能为空')
+    const rows = await this.listSessions()
+    if (!rows.some(session => session.id === sessionId)) {
+      throw new HttpError(404, 'sessions/not-found', '对话不存在')
+    }
+    const controller = this.ctx.sessionController
+    if (!controller || typeof controller.rename !== 'function') {
+      throw new HttpError(503, 'sessions/rename-unavailable', '当前 DSH 不支持重命名对话')
+    }
+    try {
+      const accepted = await controller.rename({ sessionId, title })
+      const finalTitle = accepted && typeof accepted.title === 'string' && accepted.title
+        ? accepted.title
+        : title
+      this.titleCache.set(sessionId, finalTitle)
+      return this.sendJson(res, 200, { ok: true, sessionId, title: finalTitle })
+    } catch (error) {
+      const rawCode = error && typeof error.code === 'string' && error.code ? error.code : ''
+      if (rawCode === 'session/not-found') {
+        throw new HttpError(404, 'sessions/not-found', '对话不存在')
+      }
+      if (rawCode === 'session/title-invalid') {
+        throw new HttpError(400, 'session/title-invalid', '标题无效')
+      }
+      if (rawCode === 'gateway/internal') {
+        throw new HttpError(503, 'sessions/rename-unavailable', '当前 DSH 不支持重命名对话')
+      }
+      throw new HttpError(400, 'sessions/rename-failed', '重命名失败')
+    }
+  }
+
+  async handleSessionDelete(req, res, sessionId) {
+    const rows = await this.listSessions()
+    const row = rows.find(session => session.id === sessionId)
+    if (!row) throw new HttpError(404, 'sessions/not-found', '对话不存在')
+    if (row.running) {
+      throw new HttpError(409, 'workspace/session-active', '进行中的对话不能删除，请先停止生成')
+    }
+    const registry = this.ctx.workspaceRegistry
+    if (!registry || typeof registry.deleteSession !== 'function') {
+      throw new HttpError(503, 'sessions/delete-unavailable', '需要启用 DSH 归档管理插件才能永久删除对话')
+    }
+    try {
+      await registry.deleteSession(sessionId)
+    } catch (error) {
+      throw this.registryFailure(error, 'sessions/delete-failed', '删除失败')
+    }
+    this.titleCache.delete(sessionId)
+    return this.sendJson(res, 200, { ok: true, deleted: true, sessionId })
+  }
+
+  async handleWorkspaceRename(req, res, workspaceId) {
+    const body = await this.readJson(req)
+    const title = body && typeof body.title === 'string' ? body.title.trim() : ''
+    if (!title) throw new HttpError(400, 'workspaces/title-required', '工作区标题不能为空')
+    const workspace = this.workspaceFor(workspaceId)
+    const all = this.ctx.workspaceRegistry.list()
+    if (all.some(item => item.id !== workspaceId && item.title === title)) {
+      throw new HttpError(409, 'workspace/name-conflict', '已有同名工作区')
+    }
+    if (workspace.title !== title) {
+      if (typeof workspace.setTitle !== 'function') {
+        throw new HttpError(503, 'workspaces/rename-unavailable', '当前 DSH 不支持重命名工作区')
+      }
+      try {
+        await workspace.setTitle(title)
+      } catch (error) {
+        throw this.registryFailure(error, 'workspaces/rename-failed', '重命名工作区失败')
+      }
+    }
+    return this.sendJson(res, 200, { ok: true, workspaceId, title })
+  }
+
+  async handleWorkspaceArchiveAll(req, res, workspaceId) {
+    this.workspaceFor(workspaceId)
+    const registry = this.ctx.workspaceRegistry
+    if (!registry || typeof registry.archiveAllSessions !== 'function') {
+      throw new HttpError(503, 'workspaces/archive-all-unavailable', '当前 DSH 不支持归档工作区内的全部对话')
+    }
+    try {
+      const archived = await registry.archiveAllSessions(workspaceId)
+      if (archived === undefined) throw new HttpError(404, 'workspace/not-found', '工作区不存在')
+      return this.sendJson(res, 200, {
+        ok: true,
+        workspaceId,
+        newlyArchivedSessionIds: Array.from(archived, String),
+        archivedSessionIds: this.workspaceLists().archivedSessionIds,
+      })
+    } catch (error) {
+      if (error instanceof HttpError) throw error
+      throw this.registryFailure(error, 'workspaces/archive-all-failed', '归档工作区对话失败')
+    }
+  }
+
+  async handleWorkspaceArchive(req, res, workspaceId) {
+    this.workspaceFor(workspaceId)
+    if (workspaceId === this.defaultWorkspace.id) {
+      throw new HttpError(409, 'workspace/default-protected', '默认移动对话工作区不能归档')
+    }
+    const rows = await this.listSessions()
+    if (rows.some(session => session.workspaceId === workspaceId && session.running)) {
+      throw new HttpError(409, 'workspace/sessions-active', '工作区中有进行中的对话，请先停止生成')
+    }
+    const registry = this.ctx.workspaceRegistry
+    if (!registry || typeof registry.archiveWorkspace !== 'function') {
+      throw new HttpError(503, 'workspaces/archive-unavailable', '需要启用 DSH 归档管理插件才能归档工作区')
+    }
+    try {
+      await registry.archiveWorkspace({ workspaceId })
+    } catch (error) {
+      throw this.registryFailure(error, 'workspaces/archive-failed', '归档工作区失败')
+    }
+    return this.sendJson(res, 200, { ok: true, workspaceId, archived: true })
+  }
+
+  async handleWorkspaceDelete(req, res, workspaceId) {
+    this.workspaceFor(workspaceId)
+    if (workspaceId === this.defaultWorkspace.id) {
+      throw new HttpError(409, 'workspace/default-protected', '默认移动对话工作区不能删除')
+    }
+    const rows = await this.listSessions()
+    if (rows.some(session => session.workspaceId === workspaceId && session.running)) {
+      throw new HttpError(409, 'workspace/sessions-active', '工作区中有进行中的对话，请先停止生成')
+    }
+    const ungroupedSessionIds = rows
+      .filter(session => session.workspaceId === workspaceId)
+      .map(session => session.id)
+    try {
+      const deleted = await this.ctx.workspaceRegistry.delete(workspaceId)
+      if (!deleted) throw new HttpError(404, 'workspace/not-found', '工作区不存在')
+    } catch (error) {
+      if (error instanceof HttpError) throw error
+      throw this.registryFailure(error, 'workspaces/delete-failed', '删除工作区失败')
+    }
+    return this.sendJson(res, 200, {
+      ok: true,
+      workspaceId,
+      deleted: true,
+      ungroupedSessionIds,
+    })
   }
 
   async handleSessionActions(req, res) {
@@ -747,9 +956,7 @@ export class HarmonyGateway {
         processed.push(sessionId)
       }
     } catch (error) {
-      const code = typeof error?.code === 'string' && error.code ? error.code : 'sessions/action-failed'
-      const status = code === 'workspace/session-active' ? 409 : 400
-      throw new HttpError(status, code, error?.message || '会话操作失败')
+      throw this.registryFailure(error, 'sessions/action-failed', '会话操作失败')
     }
     const after = this.workspaceLists()
     return this.sendJson(res, 200, {
@@ -802,6 +1009,9 @@ export class HarmonyGateway {
   }
 
   async handlePrompt(req, res, sessionId) {
+    if (this.workspaceLists().archivedSessionIds.includes(sessionId)) {
+      throw new HttpError(409, 'sessions/archived-readonly', '已归档的对话只读，取消归档后才能继续')
+    }
     const body = await this.readJson(req)
     const content = this.buildPromptContent(body)
     const requestId = typeof body.requestId === 'string' && body.requestId

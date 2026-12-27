@@ -1,4 +1,5 @@
 import { common } from '@kit.AbilityKit'
+import { pasteboard } from '@kit.BasicServicesKit'
 import { promptAction, window } from '@kit.ArkUI'
 import { photoAccessHelper } from '@kit.MediaLibraryKit'
 import { fileIo as fs } from '@kit.CoreFileKit'
@@ -36,7 +37,10 @@ import {
   resolvePalette
 } from '../ui/DesignSystem'
 import {
+  highlightCode,
   MdBlock,
+  MdCodeToken,
+  MdListItem,
   MdRow,
   MdSegment,
   parseMarkdown,
@@ -93,9 +97,26 @@ struct Index {
   @State systemDark: boolean = false
   @State searchQuery: string = ''
   @State searching: boolean = false
-  @State multiSelect: boolean = false
+  @State editMode: boolean = false
   @State selectedSessionIds: string[] = []
   @State selectionBusy: boolean = false
+  @State draggingRowKey: string = ''
+  @State rowMenuKey: string = ''
+  @State rowMenuAbove: boolean = false
+  @State rowMenuKind: string = ''
+  @State rowMenuTargetId: string = ''
+  @State rowActionBusy: boolean = false
+  @State renameKind: string = ''
+  @State renameTargetId: string = ''
+  @State renameDraft: string = ''
+  @State renameError: string = ''
+  @State renameBusy: boolean = false
+  @State confirmKind: string = ''
+  @State confirmTargetId: string = ''
+  @State confirmTargetTitle: string = ''
+  @State confirmBusy: boolean = false
+  @State confirmError: string = ''
+  @State copiedCodeId: string = ''
   @State sessionGroupMode: string = 'workspace'
   @State sessionSortMode: string = 'updated'
   @State sessionFilterMode: string = 'hideArchived'
@@ -125,6 +146,18 @@ struct Index {
   private localRequestImages: Map<string, PendingImage[]> = new Map<string, PendingImage[]>()
   private streamDecoder: util.TextDecoder = util.TextDecoder.create('utf-8')
   private scroller: Scroller = new Scroller()
+  private sidebarListTop: number = 0
+  private sidebarListBottom: number = 0
+  private rowMenuTops: Map<string, number> = new Map<string, number>()
+  private dotClickKey: string = ''
+  private pressTimer: number = -1
+  private pressKey: string = ''
+  private pressRow: SessionListRow | null = null
+  private pressX: number = 0
+  private pressY: number = 0
+  private longPressOpenedKey: string = ''
+  private longPressClearTimer: number = -1
+  private copyResetTimer: number = -1
   private languageRevision: number = 0
   private appearanceRevision: number = 0
   private legacyLanguage: string = 'system'
@@ -144,6 +177,15 @@ struct Index {
 
   aboutToDisappear(): void {
     this.stopStream()
+    this.clearLongPressTimerOnly()
+    if (this.longPressClearTimer >= 0) {
+      clearTimeout(this.longPressClearTimer)
+      this.longPressClearTimer = -1
+    }
+    if (this.copyResetTimer >= 0) {
+      clearTimeout(this.copyResetTimer)
+      this.copyResetTimer = -1
+    }
   }
 
   private refreshSystemPreferences(): void {
@@ -215,6 +257,10 @@ struct Index {
     const scale: number = this.followSystem ? 1 : FONT_SCALES[this.fontLevel]
     const value: string = (size * scale).toFixed(1)
     return this.followSystem ? value + 'fp' : value + 'vp'
+  }
+
+  private scaled(size: number): number {
+    return this.followSystem ? size : size * FONT_SCALES[this.fontLevel]
   }
 
   private async savePreference(key: string, value: string): Promise<void> {
@@ -454,7 +500,7 @@ struct Index {
   }
 
   private openSettings(): void {
-    if (this.searching || this.multiSelect) {
+    if (this.searching || this.editMode) {
       this.resetSidebarModes()
     }
     this.showSettings = true
@@ -616,8 +662,12 @@ struct Index {
       if (data.device && data.device.name) {
         this.deviceName = data.device.name
       }
+      this.closeRowMenu()
+      this.rowMenuTops.clear()
+      this.dotClickKey = ''
+      this.syncActiveSessionAfterMutation()
     } catch (e) {
-      const message: string = (e as Error).message
+      const message: string = this.gatewayErrorMessage(e as Error)
       this.online = false
       if (message.includes('配对设备令牌')) {
         await this.disconnect(false, false)
@@ -709,7 +759,7 @@ struct Index {
     this.activeWorkspaceId = ''
     this.searching = false
     this.searchQuery = ''
-    this.multiSelect = false
+    this.editMode = false
     this.selectedSessionIds = []
     this.selectionBusy = false
     this.devices = []
@@ -1372,19 +1422,170 @@ struct Index {
 
   private markdownHeadingSize(level: number): number {
     if (level <= 1) {
-      return 23
+      return 21
     }
     if (level === 2) {
-      return 20
+      return 19
     }
     if (level === 3) {
       return 18
     }
-    return 16
+    return 14
   }
 
-  private markdownTableWidth(row: MdRow): number {
-    return Math.max(1, row.cells.length) * 150
+  private markdownHeadingLine(level: number): number {
+    if (level <= 1) {
+      return 30
+    }
+    if (level === 2) {
+      return 28
+    }
+    if (level === 3) {
+      return 26
+    }
+    return 24
+  }
+
+  private markdownHeadingWeight(level: number): FontWeight {
+    return level <= 3 ? FontWeight.Bold : FontWeight.Medium
+  }
+
+  private markdownDark(): boolean {
+    return isPaletteDark(this.appearanceMode, this.systemDark)
+  }
+
+  private markdownInlineBg(): string {
+    return this.markdownDark() ? '#292929' : '#FAFAFA'
+  }
+
+  private markdownCodeBg(): string {
+    return this.markdownDark() ? '#1B1B1C' : '#F9FAFB'
+  }
+
+  private markdownBannerBg(): string {
+    return this.markdownDark() ? '#2C2C2E' : '#F3F4F6'
+  }
+
+  private markdownBorder(): string {
+    return this.markdownDark() ? '#303033' : '#E6E8EC'
+  }
+
+  private markdownRuleColor(): string {
+    return this.markdownDark() ? '#3A3A3D' : '#E3E5E8'
+  }
+
+  private markdownCodeColor(kind: string): string {
+    const dark: boolean = this.markdownDark()
+    if (kind === 'constant') {
+      return dark ? '#4DABF7' : '#1C7ED6'
+    }
+    if (kind === 'string') {
+      return dark ? '#69DB7C' : '#2F9E44'
+    }
+    if (kind === 'comment') {
+      return dark ? '#ADB5BD' : '#868E96'
+    }
+    if (kind === 'keyword') {
+      return dark ? '#FAA2C1' : '#D6336C'
+    }
+    if (kind === 'parameter') {
+      return dark ? '#FFA94D' : '#E8590C'
+    }
+    if (kind === 'function') {
+      return dark ? '#B197FC' : '#6741D9'
+    }
+    if (kind === 'punct') {
+      return dark ? '#CED4DA' : '#495057'
+    }
+    if (kind === 'link') {
+      return dark ? '#74C0FC' : '#1971C2'
+    }
+    return this.pal().text
+  }
+
+  private markdownVisualLength(text: string): number {
+    let total: number = 0
+    for (let i: number = 0; i < text.length; i++) {
+      total += text.charCodeAt(i) > 255 ? 1.8 : 1
+    }
+    return total
+  }
+
+  private markdownColumnWidth(block: MdBlock, column: number): number {
+    let widest: number = 4
+    for (let i: number = 0; i < block.rows.length; i++) {
+      const cells: string[] = block.rows[i].cells
+      if (column < cells.length) {
+        widest = Math.max(widest, this.markdownVisualLength(cells[column]))
+      }
+    }
+    return Math.max(this.scaled(68), Math.min(this.scaled(290), this.scaled(widest * 7.4 + 34)))
+  }
+
+  private markdownTableWidth(block: MdBlock): number {
+    if (block.rows.length === 0) {
+      return 0
+    }
+    const columns: number = block.rows[0].cells.length
+    let total: number = 0
+    for (let i: number = 0; i < columns; i++) {
+      total += this.markdownColumnWidth(block, i)
+    }
+    return total
+  }
+
+  private markdownCellAlign(block: MdBlock, column: number): TextAlign {
+    const align: string = column < block.alignments.length ? block.alignments[column] : 'left'
+    if (align === 'center') {
+      return TextAlign.Center
+    }
+    if (align === 'right') {
+      return TextAlign.End
+    }
+    return TextAlign.Start
+  }
+
+  private markdownCellHorizontal(block: MdBlock, column: number): HorizontalAlign {
+    const align: string = column < block.alignments.length ? block.alignments[column] : 'left'
+    if (align === 'center') {
+      return HorizontalAlign.Center
+    }
+    if (align === 'right') {
+      return HorizontalAlign.End
+    }
+    return HorizontalAlign.Start
+  }
+
+  private markdownBlockKey(block: MdBlock): string {
+    let size: number = block.raw.length + block.rows.length + block.items.length
+    for (let i: number = 0; i < block.items.length; i++) {
+      size += block.items[i].raw.length + block.items[i].indent
+    }
+    return block.id + ':' + block.kind + ':' + size
+  }
+
+  private markdownCopyKey(scope: string, blockId: string): string {
+    return scope + ':' + blockId
+  }
+
+  private async copyMarkdownCode(block: MdBlock, scope: string): Promise<void> {
+    try {
+      const data = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, block.raw)
+      await pasteboard.getSystemPasteboard().setData(data)
+      this.copiedCodeId = this.markdownCopyKey(scope, block.id)
+      if (this.copyResetTimer >= 0) {
+        clearTimeout(this.copyResetTimer)
+      }
+      this.copyResetTimer = setTimeout(() => {
+        this.copyResetTimer = -1
+        this.copiedCodeId = ''
+      }, 1600)
+    } catch (e) {
+      promptAction.showToast({
+        message: this.t('复制失败', 'Copy failed'),
+        duration: 1600
+      })
+    }
   }
 
   private openMarkdownLink(url: string): void {
@@ -1432,6 +1633,24 @@ struct Index {
     }
     if (name === 'multi_select') {
       return $r('sys.symbol.list_checkmark')
+    }
+    if (name === 'folder') {
+      return $r('sys.symbol.folder')
+    }
+    if (name === 'folder_fill') {
+      return $r('sys.symbol.folder_fill')
+    }
+    if (name === 'folder_plus') {
+      return $r('sys.symbol.folder_badge_plus')
+    }
+    if (name === 'edit') {
+      return $r('sys.symbol.square_and_pencil')
+    }
+    if (name === 'trash') {
+      return $r('sys.symbol.trash')
+    }
+    if (name === 'pin') {
+      return $r('sys.symbol.pin')
     }
     if (name === 'drag_handle') {
       return $r('sys.symbol.line_3_horizontal')
@@ -1645,6 +1864,52 @@ struct Index {
     }
   }
 
+  private ungroupedListRow(depth: number): SessionListRow {
+    return {
+      key: 'ungrouped',
+      kind: 'ungrouped',
+      title: '',
+      depth: depth,
+      sessionId: '',
+      workspaceId: '',
+      running: false,
+      updatedAt: 0,
+      archived: false,
+      pinned: false
+    }
+  }
+
+  private workspaceTitleForRow(row: SessionListRow): string {
+    if (row.kind === 'ungrouped' || row.workspaceId.length === 0) {
+      return this.t('未分组', 'Ungrouped')
+    }
+    for (let i: number = 0; i < this.workspaces.length; i++) {
+      if (this.workspaces[i].id === row.workspaceId) {
+        return this.workspaces[i].title
+      }
+    }
+    return row.title
+  }
+
+  private workspaceIds(): string[] {
+    const ids: string[] = []
+    for (let i: number = 0; i < this.workspaces.length; i++) {
+      ids.push(this.workspaces[i].id)
+    }
+    return ids
+  }
+
+  private looseSessions(sorted: SessionInfo[]): SessionInfo[] {
+    const ids: string[] = this.workspaceIds()
+    const loose: SessionInfo[] = []
+    for (let i: number = 0; i < sorted.length; i++) {
+      if (sorted[i].workspaceId.length === 0 || ids.indexOf(sorted[i].workspaceId) < 0) {
+        loose.push(sorted[i])
+      }
+    }
+    return loose
+  }
+
   private workspaceParentId(workspace: WorkspaceInfo): string {
     const parentId: string = workspace.parentId ? workspace.parentId : ''
     if (parentId.length === 0) {
@@ -1666,16 +1931,12 @@ struct Index {
         continue
       }
       visited.push(workspace.id)
-      const start: number = rows.length
       rows.push(this.workspaceListRow(workspace, depth))
       this.appendTreeRows(rows, workspace.id, depth + 1, sorted, visited)
       for (let j: number = 0; j < sorted.length; j++) {
         if (sorted[j].workspaceId === workspace.id) {
           rows.push(this.sessionListRow(sorted[j], depth))
         }
-      }
-      if (rows.length === start + 1) {
-        rows.pop()
       }
     }
   }
@@ -1712,9 +1973,15 @@ struct Index {
     }
     if (this.sessionGroupMode === 'tree') {
       this.appendTreeRows(rows, '', 0, sorted, [])
+      const loose: SessionInfo[] = this.looseSessions(sorted)
+      if (loose.length > 0) {
+        rows.push(this.ungroupedListRow(0))
+        for (let i: number = 0; i < loose.length; i++) {
+          rows.push(this.sessionListRow(loose[i], 0))
+        }
+      }
       return rows
     }
-    const groupedWorkspaceIds: string[] = []
     for (let i: number = 0; i < this.workspaces.length; i++) {
       const workspace: WorkspaceInfo = this.workspaces[i]
       const own: SessionInfo[] = []
@@ -1723,18 +1990,16 @@ struct Index {
           own.push(sorted[j])
         }
       }
-      if (own.length === 0) {
-        continue
-      }
-      groupedWorkspaceIds.push(workspace.id)
       rows.push(this.workspaceListRow(workspace, 0))
       for (let j: number = 0; j < own.length; j++) {
         rows.push(this.sessionListRow(own[j], 0))
       }
     }
-    for (let i: number = 0; i < sorted.length; i++) {
-      if (groupedWorkspaceIds.indexOf(sorted[i].workspaceId) < 0) {
-        rows.push(this.sessionListRow(sorted[i], 0))
+    const loose: SessionInfo[] = this.looseSessions(sorted)
+    if (loose.length > 0) {
+      rows.push(this.ungroupedListRow(0))
+      for (let i: number = 0; i < loose.length; i++) {
+        rows.push(this.sessionListRow(loose[i], 0))
       }
     }
     return rows
@@ -1807,8 +2072,34 @@ struct Index {
   }
 
   private dragReorderEnabled(): boolean {
-    return this.sessionSortMode === 'manual' && !this.searching && !this.multiSelect &&
+    return this.editMode && this.sessionSortMode === 'manual' && !this.searching &&
       !this.selectionBusy && this.searchQuery.trim().length === 0
+  }
+
+  private rowAtDragIndex(index: number): SessionListRow | undefined {
+    const rows: SessionListRow[] = this.sessionRows()
+    if (index < 0 || index >= rows.length) {
+      return undefined
+    }
+    return rows[index]
+  }
+
+  private onRowDragLongPress(index: number): void {
+    if (!this.dragReorderEnabled()) {
+      return
+    }
+    const row: SessionListRow | undefined = this.rowAtDragIndex(index)
+    if (row !== undefined && row.kind === 'session' && !row.archived) {
+      this.draggingRowKey = row.key
+    }
+  }
+
+  private onRowDragStart(index: number): void {
+    this.onRowDragLongPress(index)
+  }
+
+  private onRowDragDrop(index: number): void {
+    this.draggingRowKey = ''
   }
 
   private sameDragRun(anchor: SessionListRow, candidate: SessionListRow): boolean {
@@ -1868,11 +2159,14 @@ struct Index {
   }
 
   private resetSidebarModes(): void {
+    this.clearRowLongPress()
+    this.closeRowMenu()
     this.searching = false
     this.searchQuery = ''
-    this.multiSelect = false
+    this.editMode = false
     this.selectedSessionIds = []
     this.selectionBusy = false
+    this.draggingRowKey = ''
     try {
       this.getUIContext().getFocusController().clearFocus()
     } catch (e) {
@@ -1880,9 +2174,12 @@ struct Index {
   }
 
   private beginSearch(): void {
-    this.multiSelect = false
+    this.closeRowMenu()
+    this.clearRowLongPress()
+    this.editMode = false
     this.selectedSessionIds = []
     this.selectionBusy = false
+    this.draggingRowKey = ''
     this.searching = true
     setTimeout(() => {
       if (this.searching) {
@@ -1903,24 +2200,28 @@ struct Index {
     }
   }
 
-  private beginMultiSelect(): void {
+  private beginEditMode(): void {
+    this.closeRowMenu()
+    this.clearRowLongPress()
     this.searchQuery = ''
     this.searching = false
     this.selectedSessionIds = []
     this.selectionBusy = false
-    this.multiSelect = true
+    this.draggingRowKey = ''
+    this.editMode = true
     try {
       this.getUIContext().getFocusController().clearFocus()
     } catch (e) {
     }
   }
 
-  private endMultiSelect(): void {
+  private endEditMode(): void {
     if (this.selectionBusy) {
       return
     }
-    this.multiSelect = false
+    this.editMode = false
     this.selectedSessionIds = []
+    this.draggingRowKey = ''
   }
 
   private sessionSelected(sessionId: string): boolean {
@@ -1941,46 +2242,12 @@ struct Index {
     this.selectedSessionIds = next
   }
 
-  private visibleSessionIds(): string[] {
-    const ids: string[] = []
-    const rows: SessionListRow[] = this.sessionRows()
-    for (let i: number = 0; i < rows.length; i++) {
-      if (rows[i].kind === 'session' && rows[i].sessionId.length > 0) {
-        ids.push(rows[i].sessionId)
-      }
-    }
-    return ids
-  }
-
-  private allVisibleSelected(): boolean {
-    const ids: string[] = this.visibleSessionIds()
-    if (ids.length === 0) {
-      return false
-    }
-    for (let i: number = 0; i < ids.length; i++) {
-      if (!this.sessionSelected(ids[i])) {
-        return false
-      }
-    }
-    return true
-  }
-
-  private toggleSelectAllVisible(): void {
-    if (this.selectionBusy) {
-      return
-    }
-    if (this.allVisibleSelected()) {
-      this.selectedSessionIds = []
-      return
-    }
-    this.selectedSessionIds = this.visibleSessionIds()
-  }
-
-  private selectionHeading(): string {
+  private editHeadingText(): string {
     if (this.selectedSessionIds.length === 0) {
       return this.t('选择对话', 'Select conversations')
     }
-    return this.t('已选择', 'Selected') + ' ' + this.selectedSessionIds.length
+    return this.t('已选择 {n} 个对话', '{n} selected').replace('{n}',
+      this.selectedSessionIds.length.toString())
   }
 
   private selectionTargets(action: string): string[] {
@@ -2043,6 +2310,7 @@ struct Index {
         return
       }
     }
+    this.draggingRowKey = ''
     this.selectionBusy = true
     try {
       const result: SessionActionResponse = await this.client.updateSessionFlags(action, targets)
@@ -2053,13 +2321,10 @@ struct Index {
         this.pinnedSessionIds = result.pinnedSessionIds
       }
       this.selectionBusy = false
-      this.endMultiSelect()
+      this.syncActiveSessionAfterMutation()
+      this.endEditMode()
     } catch (e) {
-      let message: string = (e as Error).message
-      if (e instanceof GatewayError && e.code === 'workspace/session-active') {
-        message = this.t('进行中的对话不能归档，请先停止生成',
-          'Stop running conversations before archiving them.')
-      }
+      const message: string = this.gatewayErrorMessage(e as Error)
       this.selectionBusy = false
       await this.refreshBootstrap(false)
       promptAction.showToast({
@@ -2067,6 +2332,505 @@ struct Index {
         duration: 2600
       })
     }
+  }
+
+  private gatewayErrorMessage(error: Error): string {
+    if (!(error instanceof GatewayError)) {
+      return error.message
+    }
+    if (error.code === 'workspace/session-active') {
+      return this.t('进行中的对话不能执行此操作，请先停止生成',
+        'Stop the running conversation first.')
+    }
+    if (error.code === 'workspace/sessions-active') {
+      return this.t('工作区中有进行中的对话，请先停止生成',
+        'Stop the running conversations in this workspace first.')
+    }
+    if (error.code === 'sessions/archived') {
+      return this.t('已归档的对话不能置顶，请先取消归档',
+        'Archived conversations cannot be pinned. Unarchive them first.')
+    }
+    if (error.code === 'sessions/archived-readonly') {
+      return this.t('已归档的对话只读，请先取消归档',
+        'Archived conversations are read-only. Unarchive before continuing.')
+    }
+    if (error.code === 'sessions/rename-unavailable') {
+      return this.t('当前 DSH 不支持重命名对话',
+        'This DSH version cannot rename conversations.')
+    }
+    if (error.code === 'workspaces/rename-unavailable') {
+      return this.t('当前 DSH 不支持重命名工作区',
+        'This DSH version cannot rename workspaces.')
+    }
+    if (error.code === 'workspaces/archive-all-unavailable') {
+      return this.t('当前 DSH 不支持归档工作区内的全部对话',
+        'This DSH version cannot archive all conversations in a workspace.')
+    }
+    if (error.code === 'workspaces/archive-state-unavailable') {
+      return this.t('无法确认工作区的归档状态，请刷新后重试',
+        'The workspace archive state is unavailable. Refresh and try again.')
+    }
+    if (error.code === 'workspace/name-conflict') {
+      return this.t('已有同名工作区', 'A workspace with this name already exists.')
+    }
+    if (error.code === 'workspace/default-protected') {
+      return this.t('默认移动对话工作区不能归档或删除',
+        'The default mobile workspace cannot be archived or deleted.')
+    }
+    if (error.code === 'sessions/delete-unavailable') {
+      return this.t('需要启用 DSH 归档管理插件才能永久删除对话',
+        'Enable the DSH Archive Manager plugin to permanently delete conversations.')
+    }
+    if (error.code === 'workspaces/archive-unavailable') {
+      return this.t('需要启用 DSH 归档管理插件才能归档工作区',
+        'Enable the DSH Archive Manager plugin to archive workspaces.')
+    }
+    if (error.code === 'sessions/title-required' || error.code === 'workspaces/title-required') {
+      return this.t('标题不能为空', 'The title cannot be empty.')
+    }
+    if (error.code === 'session/title-invalid') {
+      return this.t('标题无效', 'The title is invalid.')
+    }
+    if (error.code === 'sessions/not-found') {
+      return this.t('对话不存在', 'Conversation not found.')
+    }
+    if (error.code === 'workspace/not-found') {
+      return this.t('工作区不存在', 'Workspace not found.')
+    }
+    if (error.code === 'sessions/rename-failed' || error.code === 'sessions/delete-failed' ||
+      error.code === 'workspaces/rename-failed' || error.code === 'workspaces/archive-all-failed' ||
+      error.code === 'workspaces/archive-failed' || error.code === 'workspaces/delete-failed') {
+      return this.t('操作失败，请稍后重试', 'Operation failed. Please try again.')
+    }
+    return error.message
+  }
+
+  private editOptionEnabled(kind: string): boolean {
+    if (this.selectionBusy) {
+      return false
+    }
+    if (kind === 'pin') {
+      return this.canPinSelected() || this.canUnpinSelected()
+    }
+    return this.canArchiveSelected() || this.canUnarchiveSelected()
+  }
+
+  private editPinActionKind(): string {
+    if (this.canPinSelected()) {
+      return 'pin'
+    }
+    return this.canUnpinSelected() ? 'unpin' : 'pin'
+  }
+
+  private editArchiveActionKind(): string {
+    if (this.canArchiveSelected()) {
+      return 'archive'
+    }
+    return this.canUnarchiveSelected() ? 'unarchive' : 'archive'
+  }
+
+  private applyEditOption(kind: string): void {
+    if (!this.editOptionEnabled(kind)) {
+      return
+    }
+    const action: string = kind === 'pin' ? this.editPinActionKind() : this.editArchiveActionKind()
+    this.applySelectionAction(action)
+  }
+
+  private sessionTitleById(sessionId: string): string {
+    for (let i: number = 0; i < this.sessions.length; i++) {
+      if (this.sessions[i].id === sessionId) {
+        return this.sessions[i].title
+      }
+    }
+    return ''
+  }
+
+  private clearLongPressTimerOnly(): void {
+    if (this.pressTimer >= 0) {
+      clearTimeout(this.pressTimer)
+      this.pressTimer = -1
+    }
+  }
+
+  private clearRowLongPress(): void {
+    this.clearLongPressTimerOnly()
+    this.pressKey = ''
+    this.pressRow = null
+    if (this.longPressClearTimer >= 0) {
+      clearTimeout(this.longPressClearTimer)
+      this.longPressClearTimer = -1
+    }
+    if (this.longPressOpenedKey.length > 0) {
+      const openedKey: string = this.longPressOpenedKey
+      this.longPressClearTimer = setTimeout(() => {
+        this.longPressClearTimer = -1
+        if (this.longPressOpenedKey === openedKey) {
+          this.longPressOpenedKey = ''
+        }
+      }, 350)
+    }
+  }
+
+  private beginRowLongPress(row: SessionListRow, x: number, y: number): void {
+    this.clearRowLongPress()
+    this.longPressOpenedKey = ''
+    if (this.editMode || this.selectionBusy || this.rowActionBusy || this.showSettings ||
+      this.rowMenuKey.length > 0) {
+      return
+    }
+    if (row.kind === 'ungrouped' || (row.kind === 'workspace' && row.workspaceId.length === 0)) {
+      return
+    }
+    this.pressKey = row.key
+    this.pressRow = row
+    this.pressX = x
+    this.pressY = y
+    this.pressTimer = setTimeout(() => {
+      this.pressTimer = -1
+      const pressed: SessionListRow | null = this.pressRow
+      this.pressKey = ''
+      this.pressRow = null
+      if (pressed === null || this.editMode || this.selectionBusy) {
+        return
+      }
+      this.longPressOpenedKey = pressed.key
+      this.openRowMenu(pressed)
+    }, 420)
+  }
+
+  private moveRowLongPress(row: SessionListRow, x: number, y: number): void {
+    if (this.pressTimer < 0 || this.pressKey !== row.key) {
+      return
+    }
+    if (Math.abs(x - this.pressX) > 12 || Math.abs(y - this.pressY) > 12) {
+      this.clearLongPressTimerOnly()
+      this.pressKey = ''
+      this.pressRow = null
+    }
+  }
+
+  private consumeLongPressClick(row: SessionListRow): boolean {
+    if (this.longPressOpenedKey === row.key) {
+      this.longPressOpenedKey = ''
+      return true
+    }
+    return false
+  }
+
+  private sessionRowAccessibilityDescription(sessionId: string): string {
+    if (this.editMode) {
+      return this.sessionSelected(sessionId)
+        ? this.t('已选择，双击切换', 'Selected. Double tap to toggle.')
+        : this.t('未选择，双击选择', 'Not selected. Double tap to select.')
+    }
+    return this.t('长按可管理对话', 'Long press to manage conversations')
+  }
+
+  private areaGlobalTop(area: Area): number {
+    if (area.globalPosition === undefined || area.globalPosition.y === undefined) {
+      return 0
+    }
+    return parseFloat(area.globalPosition.y.toString())
+  }
+
+  private openRowMenu(row: SessionListRow): void {
+    if (row.kind === 'ungrouped' || (row.kind === 'workspace' && row.workspaceId.length === 0)) {
+      return
+    }
+    let top: number = this.sidebarListTop
+    const recorded: number | undefined = this.rowMenuTops.get(row.key)
+    if (recorded !== undefined) {
+      top = recorded
+    }
+    const needed: number = row.kind === 'workspace' ? 204 : 150
+    const listBottom: number = this.sidebarListBottom > 0
+      ? this.sidebarListBottom
+      : top + 300
+    this.rowMenuAbove = top + needed + 24 > listBottom && top > this.sidebarListTop + 40
+    this.rowMenuKind = row.kind
+    this.rowMenuTargetId = row.kind === 'workspace' ? row.workspaceId : row.sessionId
+    this.rowActionBusy = false
+    this.rowMenuKey = row.key
+  }
+
+  private closeRowMenu(): void {
+    this.rowMenuKey = ''
+    this.rowActionBusy = false
+  }
+
+  private onRowMenuAction(action: string): void {
+    const kind: string = this.rowMenuKind
+    const targetId: string = this.rowMenuTargetId
+    this.closeRowMenu()
+    if (kind === 'session') {
+      if (action === 'rename') {
+        this.openRenameDialog('session', targetId)
+      } else if (action === 'pin' || action === 'unpin') {
+        this.changeSessionPinned(targetId, action === 'pin')
+      } else if (action === 'delete') {
+        this.openConfirmDialog('delete-session', targetId, this.sessionTitleById(targetId))
+      }
+      return
+    }
+    if (kind === 'workspace') {
+      const title: string = this.workspaceTitleById(targetId)
+      if (action === 'rename') {
+        this.openRenameDialog('workspace', targetId)
+      } else if (action === 'archive-all-sessions') {
+        this.openConfirmDialog('archive-all', targetId, title)
+      } else if (action === 'archive-workspace') {
+        this.openConfirmDialog('archive-workspace', targetId, title)
+      } else if (action === 'delete-workspace') {
+        this.openConfirmDialog('delete-workspace', targetId, title)
+      }
+    }
+  }
+
+  private async changeSessionPinned(sessionId: string, pin: boolean): Promise<void> {
+    if (this.client === null || this.rowActionBusy) {
+      return
+    }
+    this.rowActionBusy = true
+    try {
+      const result: SessionActionResponse = await this.client.updateSessionFlags(pin ? 'pin' : 'unpin', [sessionId])
+      if (result.archivedSessionIds) {
+        this.archivedSessionIds = result.archivedSessionIds
+      }
+      if (result.pinnedSessionIds) {
+        this.pinnedSessionIds = result.pinnedSessionIds
+      }
+      this.rowActionBusy = false
+    } catch (e) {
+      this.rowActionBusy = false
+      promptAction.showToast({
+        message: this.t('操作失败：', 'Action failed: ') + this.gatewayErrorMessage(e as Error),
+        duration: 2600
+      })
+    }
+  }
+
+  private openRenameDialog(kind: string, targetId: string): void {
+    this.renameKind = kind
+    this.renameTargetId = targetId
+    this.renameDraft = kind === 'session'
+      ? this.sessionTitleById(targetId)
+      : this.workspaceTitleById(targetId)
+    this.renameError = ''
+    this.renameBusy = false
+    setTimeout(() => {
+      if (this.renameKind.length > 0) {
+        try {
+          this.getUIContext().getFocusController().requestFocus('rename-input')
+        } catch (e) {
+        }
+      }
+    }, 120)
+  }
+
+  private closeRenameDialog(): void {
+    if (this.renameBusy) {
+      return
+    }
+    this.renameKind = ''
+    this.renameTargetId = ''
+    this.renameDraft = ''
+    this.renameError = ''
+    try {
+      this.getUIContext().getFocusController().clearFocus()
+    } catch (e) {
+    }
+  }
+
+  private async saveRename(): Promise<void> {
+    if (this.renameBusy || this.client === null || this.renameKind.length === 0) {
+      return
+    }
+    const title: string = this.renameDraft.trim()
+    if (title.length === 0) {
+      this.renameError = this.t('标题不能为空', 'The title cannot be empty.')
+      return
+    }
+    const kind: string = this.renameKind
+    const targetId: string = this.renameTargetId
+    this.renameBusy = true
+    this.renameError = ''
+    try {
+      if (kind === 'session') {
+        const result = await this.client.renameSession(targetId, title)
+        const finalTitle: string = result.title && result.title.length > 0 ? result.title : title
+        const next: SessionInfo[] = []
+        for (let i: number = 0; i < this.sessions.length; i++) {
+          const item: SessionInfo = this.sessions[i]
+          if (item.id === targetId) {
+            next.push({
+              id: item.id,
+              title: finalTitle,
+              workspaceId: item.workspaceId,
+              running: item.running,
+              updatedAt: item.updatedAt,
+              preset: item.preset
+            })
+          } else {
+            next.push(item)
+          }
+        }
+        this.sessions = next
+        if (this.activeSessionId === targetId) {
+          this.activeSessionTitle = finalTitle
+        }
+      } else {
+        const result = await this.client.renameWorkspace(targetId, title)
+        const finalTitle: string = result.title && result.title.length > 0 ? result.title : title
+        const next: WorkspaceInfo[] = []
+        for (let i: number = 0; i < this.workspaces.length; i++) {
+          const item: WorkspaceInfo = this.workspaces[i]
+          if (item.id === targetId) {
+            next.push({
+              id: item.id,
+              title: finalTitle,
+              path: item.path,
+              isDefault: item.isDefault,
+              sessionIds: item.sessionIds,
+              parentId: item.parentId
+            })
+          } else {
+            next.push(item)
+          }
+        }
+        this.workspaces = next
+      }
+      this.renameBusy = false
+      this.renameKind = ''
+      this.renameDraft = ''
+      try {
+        this.getUIContext().getFocusController().clearFocus()
+      } catch (e) {
+      }
+    } catch (e) {
+      this.renameBusy = false
+      this.renameError = this.gatewayErrorMessage(e as Error)
+    }
+  }
+
+  private openConfirmDialog(kind: string, targetId: string, title: string): void {
+    this.confirmKind = kind
+    this.confirmTargetId = targetId
+    this.confirmTargetTitle = title
+    this.confirmError = ''
+    this.confirmBusy = false
+  }
+
+  private closeConfirmDialog(): void {
+    if (this.confirmBusy) {
+      return
+    }
+    this.confirmKind = ''
+    this.confirmTargetId = ''
+    this.confirmTargetTitle = ''
+    this.confirmError = ''
+  }
+
+  private confirmTitle(): string {
+    if (this.confirmKind === 'delete-session') {
+      return this.t('删除对话？', 'Delete conversation?')
+    }
+    if (this.confirmKind === 'archive-all') {
+      return this.t('归档所有会话？', 'Archive all conversations?')
+    }
+    if (this.confirmKind === 'archive-workspace') {
+      return this.t('归档工作区？', 'Archive workspace?')
+    }
+    return this.t('删除工作区？', 'Delete workspace?')
+  }
+
+  private confirmMessage(): string {
+    let keyZh: string = ''
+    let keyEn: string = ''
+    if (this.confirmKind === 'delete-session') {
+      keyZh = '“{title}” 将被永久删除，电脑和移动端的记录都会移除，无法恢复。'
+      keyEn = '“{title}” will be permanently deleted on both the computer and this device. This cannot be undone.'
+    } else if (this.confirmKind === 'archive-all') {
+      keyZh = '“{title}” 中所有未归档的对话都会归档，工作区保留。进行中的对话会阻止此操作。'
+      keyEn = 'All unarchived conversations in “{title}” will be archived and the workspace is kept. Running conversations must stop first.'
+    } else if (this.confirmKind === 'archive-workspace') {
+      keyZh = '“{title}” 会从 DSH 和 App 的工作区列表中隐藏；对话仍保留，可在 DSH 归档管理器中恢复。'
+      keyEn = '“{title}” will be hidden from workspace lists in DSH and this App. Conversations are kept and can be restored from DSH Archive Manager.'
+    } else {
+      keyZh = '工作区 “{title}” 会从 DSH 移除，目录和对话记录保留；其中的对话会移到“未分组”。'
+      keyEn = 'Workspace “{title}” will be removed from DSH. Files and transcripts are kept and its conversations move to Ungrouped.'
+    }
+    return this.t(keyZh, keyEn).split('{title}').join(this.confirmTargetTitle)
+  }
+
+  private confirmActionLabel(): string {
+    if (this.confirmKind === 'delete-session') {
+      return this.t('永久删除', 'Delete permanently')
+    }
+    if (this.confirmKind === 'delete-workspace') {
+      return this.t('删除工作区', 'Delete workspace')
+    }
+    return this.t('归档', 'Archive')
+  }
+
+  private confirmIsDestructive(): boolean {
+    return this.confirmKind === 'delete-session' || this.confirmKind === 'delete-workspace'
+  }
+
+  private async saveConfirmedAction(): Promise<void> {
+    if (this.confirmBusy || this.client === null || this.confirmKind.length === 0) {
+      return
+    }
+    const kind: string = this.confirmKind
+    const targetId: string = this.confirmTargetId
+    this.confirmBusy = true
+    this.confirmError = ''
+    try {
+      if (kind === 'delete-session') {
+        await this.client.deleteSession(targetId)
+      } else if (kind === 'archive-all') {
+        const result = await this.client.archiveAllWorkspaceSessions(targetId)
+        if (result.archivedSessionIds) {
+          this.archivedSessionIds = result.archivedSessionIds
+        }
+      } else if (kind === 'archive-workspace') {
+        await this.client.archiveWorkspace(targetId)
+      } else if (kind === 'delete-workspace') {
+        await this.client.deleteWorkspace(targetId)
+      }
+      this.confirmBusy = false
+      this.confirmKind = ''
+      await this.refreshBootstrap(false)
+      this.syncActiveSessionAfterMutation()
+    } catch (e) {
+      this.confirmBusy = false
+      this.confirmError = this.gatewayErrorMessage(e as Error)
+    }
+  }
+
+  private syncActiveSessionAfterMutation(): void {
+    if (this.activeSessionId.length === 0) {
+      return
+    }
+    for (let i: number = 0; i < this.sessions.length; i++) {
+      if (this.sessions[i].id === this.activeSessionId &&
+        this.archivedSessionIds.indexOf(this.activeSessionId) < 0) {
+        this.activeWorkspaceId = this.sessions[i].workspaceId
+        return
+      }
+    }
+    this.stopStream()
+    this.currentPage = 'chat'
+    this.activeSessionId = ''
+    this.activeSessionTitle = ''
+    this.activeWorkspaceId = this.preferredWorkspaceId()
+    this.messages = []
+    this.liveText = ''
+    this.liveReasoning = ''
+    this.showReasoning = false
+    this.expandedTraceIds = []
+    this.running = false
+    this.liveAttemptId = ''
   }
 
   private languageLabel(): string {
@@ -2156,6 +2920,12 @@ struct Index {
       }
       if (this.showRevokeConfirm) {
         this.RevokeDeviceDialog()
+      }
+      if (this.renameKind.length > 0) {
+        this.RenameDialog()
+      }
+      if (this.confirmKind.length > 0) {
+        this.ActionConfirmDialog()
       }
     }
     .width('100%')
@@ -2397,76 +3167,20 @@ struct Index {
 
   @Builder
   SidebarHeader() {
-    if (this.multiSelect) {
-      Row() {
-        Text(this.t('取消', 'Cancel'))
-          .fontSize(this.fs(14))
-          .fontColor(this.pal().accent)
-          .padding({ left: 8, right: 6, top: 8, bottom: 8 })
-          .onClick(() => {
-            this.endMultiSelect()
-          })
-        Blank()
-        Text(this.selectionHeading())
-          .fontSize(this.fs(13))
-          .fontColor(this.pal().textSecondary)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .constraintSize({ maxWidth: 140 })
-        Blank()
-        Text(this.allVisibleSelected() ? this.t('清除', 'Clear') : this.t('全选', 'Select all'))
-          .fontSize(this.fs(14))
-          .fontColor(this.pal().accent)
-          .padding({ left: 6, right: 8, top: 8, bottom: 8 })
-          .onClick(() => {
-            this.toggleSelectAllVisible()
-          })
-      }
-      .width('100%')
-      .height(50)
-      .padding({ left: 8, right: 10 })
-      .alignItems(VerticalAlign.Center)
-    } else if (this.searching) {
-      Column() {
-        Row() {
-          this.AppIcon('search', 18, 'muted')
-          TextInput({ text: this.searchQuery, placeholder: this.t('搜索对话…', 'Search chats…') })
-            .id('sidebar-search')
-            .layoutWeight(1)
-            .height(40)
-            .fontSize(this.fs(15))
-            .fontColor(this.pal().text)
-            .placeholderColor(this.pal().textMuted)
-            .backgroundColor('#00000000')
-            .padding({ left: 6, right: 6, top: 0, bottom: 0 })
-            .defaultFocus(true)
-            .onChange((value: string) => {
-              this.searchQuery = value
-            })
-          Stack({ alignContent: Alignment.Center }) {
-            this.AppIcon('close', 15, 'muted')
-          }
-          .width(32)
-          .height(32)
-          .borderRadius(16)
-          .onClick(() => {
-            this.endSearch()
-          })
-        }
-        .width('100%')
-        .height(42)
-        .padding({ left: 10, right: 6 })
-        .backgroundColor(this.pal().surfaceSoft)
-        .borderRadius(21)
-      }
-      .width('100%')
-      .padding({ left: 14, right: 14, top: 8, bottom: 4 })
-    } else {
+    Stack({ alignContent: Alignment.TopStart }) {
       Row() {
         Text(this.t('工作区', 'Workspace'))
           .fontSize(this.fs(18))
           .fontWeight(FontWeight.Bold)
           .fontColor(this.pal().text)
+          .maxLines(1)
+        Stack({ alignContent: Alignment.Center }) {
+          this.AppIcon('folder_plus', 17, 'secondary')
+        }
+        .width(28)
+        .height(32)
+        .margin({ left: 2 })
+        .accessibilityLevel('no')
         Blank()
         Stack({ alignContent: Alignment.Center }) {
           this.AppIcon('search', 20, 'secondary')
@@ -2493,30 +3207,424 @@ struct Index {
         .height(36)
         .borderRadius(18)
         .onClick(() => {
-          this.beginMultiSelect()
+          this.beginEditMode()
         })
       }
       .width('100%')
       .height(50)
-      .padding({ left: 16, right: 10 })
+      .padding({ left: 16, right: 8 })
       .alignItems(VerticalAlign.Center)
+      .opacity(this.editMode || this.searching ? 0 : 1)
+      .translate({ x: this.editMode || this.searching ? -10 : 0 })
+      .animation({ duration: 240, curve: Curve.EaseOut })
+      .hitTestBehavior(this.editMode || this.searching ? HitTestMode.None : HitTestMode.Default)
+      .enabled(!this.editMode && !this.searching)
+      .accessibilityLevel(this.editMode || this.searching ? 'no-hide-descendants' : 'auto')
+
+      Row() {
+        Text(this.editHeadingText())
+          .fontSize(this.fs(16))
+          .fontWeight(FontWeight.Medium)
+          .fontColor(this.pal().text)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .layoutWeight(1)
+        Text(this.t('退出编辑', 'Done'))
+          .fontSize(this.fs(14))
+          .fontWeight(FontWeight.Medium)
+          .fontColor(this.pal().accent)
+          .padding({ left: 12, right: 8, top: 8, bottom: 8 })
+          .onClick(() => {
+            this.endEditMode()
+          })
+      }
+      .width('100%')
+      .height(50)
+      .padding({ left: 16, right: 8 })
+      .alignItems(VerticalAlign.Center)
+      .opacity(this.editMode ? 1 : 0)
+      .translate({ x: this.editMode ? 0 : 12 })
+      .animation({ duration: 240, curve: Curve.EaseOut })
+      .hitTestBehavior(this.editMode ? HitTestMode.Default : HitTestMode.None)
+      .enabled(this.editMode)
+      .accessibilityLevel(this.editMode ? 'auto' : 'no-hide-descendants')
+
+      if (this.searching) {
+        Column() {
+          Row() {
+            this.AppIcon('search', 18, 'muted')
+            TextInput({ text: this.searchQuery, placeholder: this.t('搜索对话…', 'Search chats…') })
+              .id('sidebar-search')
+              .layoutWeight(1)
+              .height(40)
+              .fontSize(this.fs(15))
+              .fontColor(this.pal().text)
+              .placeholderColor(this.pal().textMuted)
+              .backgroundColor('#00000000')
+              .padding({ left: 6, right: 6, top: 0, bottom: 0 })
+              .defaultFocus(true)
+              .onChange((value: string) => {
+                this.searchQuery = value
+              })
+            Stack({ alignContent: Alignment.Center }) {
+              this.AppIcon('close', 15, 'muted')
+            }
+            .width(32)
+            .height(32)
+            .borderRadius(16)
+            .onClick(() => {
+              this.endSearch()
+            })
+          }
+          .width('100%')
+          .height(42)
+          .padding({ left: 10, right: 6 })
+          .backgroundColor(this.pal().surfaceSoft)
+          .borderRadius(21)
+        }
+        .width('100%')
+        .height(50)
+        .padding({ left: 14, right: 14, top: 4, bottom: 4 })
+        .justifyContent(FlexAlign.Center)
+      }
     }
+    .width('100%')
+    .height(50)
   }
 
   @Builder
-  SelectionAction(action: string, labelZh: string, labelEn: string) {
-    Text(this.t(labelZh, labelEn))
-      .fontSize(this.fs(13))
-      .fontColor(this.pal().accent)
-      .padding({ left: 12, right: 12, top: 8, bottom: 8 })
-      .backgroundColor(this.pal().accentSoft)
-      .borderRadius(16)
-      .opacity(this.selectionBusy ? 0.45 : 1)
-      .onClick(() => {
-        if (!this.selectionBusy) {
-          this.applySelectionAction(action)
+  ThreeDots() {
+    Row({ space: 3 }) {
+      Circle({ width: 4, height: 4 })
+        .fill(this.iconColor('selected'))
+      Circle({ width: 4, height: 4 })
+        .fill(this.iconColor('selected'))
+      Circle({ width: 4, height: 4 })
+        .fill(this.iconColor('selected'))
+    }
+    .height(32)
+    .alignItems(VerticalAlign.Center)
+    .justifyContent(FlexAlign.Center)
+  }
+
+  @Builder
+  EditFooterOption(kind: string) {
+    Row() {
+      Text(kind === 'pin'
+        ? (this.editPinActionKind() === 'unpin'
+          ? this.t('取消置顶', 'Unpin') : this.t('置顶', 'Pin'))
+        : (this.editArchiveActionKind() === 'unarchive'
+          ? this.t('取消归档', 'Unarchive') : this.t('归档', 'Archive')))
+        .fontSize(this.fs(14))
+        .fontWeight(FontWeight.Medium)
+        .fontColor(this.editOptionEnabled(kind) ? this.pal().accent : this.pal().textMuted)
+        .opacity(this.editOptionEnabled(kind) ? 1 : 0.45)
+    }
+    .layoutWeight(1)
+    .height(52)
+    .justifyContent(FlexAlign.Center)
+    .alignItems(VerticalAlign.Center)
+    .enabled(this.editOptionEnabled(kind))
+    .onClick(() => {
+      this.applyEditOption(kind)
+    })
+  }
+
+  @Builder
+  RowMenuItem(action: string, labelZh: string, labelEn: string, iconName: string, danger: boolean) {
+    Row() {
+      Stack({ alignContent: Alignment.Center }) {
+        this.AppIcon(iconName, 18, danger ? 'danger' : 'secondary')
+      }
+      .width(24)
+      .height(24)
+      Text(this.t(labelZh, labelEn))
+        .fontSize(this.fs(14))
+        .fontColor(danger ? this.pal().danger : this.pal().text)
+        .maxLines(1)
+        .margin({ left: 10 })
+        .layoutWeight(1)
+    }
+    .width('100%')
+    .height(44)
+    .padding({ left: 14, right: 14 })
+    .alignItems(VerticalAlign.Center)
+    .enabled(!this.rowActionBusy)
+    .onClick(() => {
+      this.onRowMenuAction(action)
+    })
+  }
+
+  @Builder
+  RowActionMenu() {
+    Column() {
+      if (this.rowMenuKind === 'session') {
+        this.RowMenuItem('rename', '重命名', 'Rename', 'edit', false)
+        if (!this.isSessionArchived(this.rowMenuTargetId)) {
+          if (this.isSessionPinned(this.rowMenuTargetId)) {
+            this.RowMenuItem('unpin', '取消置顶', 'Unpin', 'pin', false)
+          } else {
+            this.RowMenuItem('pin', '置顶', 'Pin', 'pin', false)
+          }
+        }
+        Divider()
+          .color(this.pal().borderSoft)
+          .margin({ left: 14, right: 14 })
+        this.RowMenuItem('delete', '删除', 'Delete', 'trash', true)
+      } else {
+        this.RowMenuItem('rename', '重命名', 'Rename', 'edit', false)
+        this.RowMenuItem('archive-all-sessions', '归档所有会话', 'Archive all conversations', 'archive', false)
+        this.RowMenuItem('archive-workspace', '归档工作区', 'Archive workspace', 'folder', false)
+        Divider()
+          .color(this.pal().borderSoft)
+          .margin({ left: 14, right: 14 })
+        this.RowMenuItem('delete-workspace', '删除工作区', 'Delete workspace', 'trash', true)
+      }
+    }
+    .width('100%')
+    .padding({ top: 4, bottom: 4 })
+    .backgroundColor(this.pal().card)
+    .borderRadius(18)
+    .shadow({ radius: 24, color: this.pal().shadow, offsetY: 8 })
+  }
+
+  @Builder
+  SidebarGroupRow(row: SessionListRow) {
+    Row() {
+      Stack({ alignContent: Alignment.Center }) {
+        this.AppIcon('folder', 16, 'secondary')
+      }
+      .width(24)
+      .height(28)
+      Text(this.workspaceTitleForRow(row))
+        .fontSize(this.fs(12))
+        .fontWeight(FontWeight.Medium)
+        .fontColor(this.pal().textMuted)
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .layoutWeight(1)
+        .margin({ left: 4 })
+      if (row.kind === 'workspace') {
+        Row() {
+          Blank()
+        }
+        .width(28)
+        .height(32)
+        .bindPopup(this.rowMenuKey === row.key, {
+          builder: this.RowActionMenu,
+          placement: this.rowMenuAbove ? Placement.TopRight : Placement.BottomRight,
+          enableArrow: true,
+          arrowWidth: 12,
+          arrowHeight: 6,
+          autoCancel: true,
+          mask: false,
+          popupColor: this.pal().card,
+          radius: 18,
+          width: 224,
+          onStateChange: (event: PopupStateChangeParam) => {
+            if (this.rowMenuKey === row.key && !event.isVisible) {
+              this.rowMenuKey = ''
+              this.rowActionBusy = false
+            }
+          }
+        })
+        .onAreaChange((oldValue: Area, newValue: Area) => {
+          this.rowMenuTops.set(row.key, this.areaGlobalTop(newValue))
+        })
+      } else {
+        Blank().width(28)
+      }
+    }
+    .width('100%')
+    .padding({ left: 10 + row.depth * 14, right: 8, top: 10, bottom: 4 })
+    .alignItems(VerticalAlign.Center)
+    .accessibilityDescription(row.kind === 'workspace'
+      ? this.t('长按可管理工作区', 'Long press to manage workspace') : '')
+    .onTouch((event: TouchEvent) => {
+      if (row.kind !== 'workspace') {
+        return
+      }
+      if (event.type === TouchType.Down) {
+        if (event.touches.length > 0) {
+          this.beginRowLongPress(row, event.touches[0].windowX, event.touches[0].windowY)
+        }
+      } else if (event.type === TouchType.Move) {
+        if (event.touches.length > 0) {
+          this.moveRowLongPress(row, event.touches[0].windowX, event.touches[0].windowY)
+        }
+      } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+        this.clearRowLongPress()
+      }
+    })
+  }
+
+  @Builder
+  SidebarSessionRow(row: SessionListRow) {
+    Row() {
+      Stack({ alignContent: Alignment.Center }) {
+        if (this.sessionSelected(row.sessionId)) {
+          this.AppIcon('check_circle', 20, 'accent')
+        } else {
+          this.AppIcon('circle', 20, 'muted')
+        }
+      }
+      .width(this.editMode ? 24 : 0)
+      .height(28)
+      .opacity(this.editMode ? 1 : 0)
+      .scale({ x: this.editMode ? 1 : 0.7, y: this.editMode ? 1 : 0.7 })
+      .margin({ right: this.editMode ? 4 : 0 })
+      .clip(true)
+      .accessibilityLevel('no')
+      .animation({ duration: 240, curve: Curve.EaseOut })
+
+      if (!this.editMode) {
+        if (this.isSessionPinned(row.sessionId)) {
+          this.AppIcon('pin_fill', 13, 'secondary')
+        }
+        if (this.isSessionRunning(row.sessionId)) {
+          Circle({ width: 7, height: 7 })
+            .fill(this.pal().accent)
+            .margin({ left: this.isSessionPinned(row.sessionId) ? 6 : 0, right: 6 })
+        } else if (this.isSessionPinned(row.sessionId)) {
+          Blank().width(6)
+        }
+      }
+
+      Text(this.sessionTitleForRow(row.sessionId, row.title))
+        .fontSize(this.fs(15))
+        .fontWeight(((this.editMode && this.sessionSelected(row.sessionId)) ||
+          (!this.editMode && this.currentPage === 'chat' &&
+          this.activeSessionId === row.sessionId)) ?
+        FontWeight.Medium : FontWeight.Regular)
+        .fontColor(this.isSessionArchived(row.sessionId) ? this.pal().textMuted :
+          (this.editMode ? this.pal().text :
+            (this.currentPage === 'chat' && this.activeSessionId === row.sessionId ?
+              this.pal().selectedRowText : this.pal().text)))
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .layoutWeight(1)
+
+      if (this.isSessionArchived(row.sessionId)) {
+        Stack({ alignContent: Alignment.Center }) {
+          this.AppIcon('archive', 13, 'muted')
+        }
+        .width(16)
+        .height(20)
+        .margin({ left: 4 })
+      }
+
+      Row() {
+        if (!this.editMode && this.currentPage === 'chat' && this.activeSessionId === row.sessionId) {
+          Stack({ alignContent: Alignment.Center }) {
+            this.ThreeDots()
+          }
+          .width(28)
+          .height(32)
+          .accessibilityText(this.t('对话操作', 'Conversation actions'))
+          .onClick(() => {
+            this.clearRowLongPress()
+            this.dotClickKey = row.key
+            setTimeout(() => {
+              if (this.dotClickKey === row.key) {
+                this.dotClickKey = ''
+              }
+            }, 320)
+            this.openRowMenu(row)
+          })
+        }
+      }
+      .width(28)
+      .height(32)
+      .justifyContent(FlexAlign.Center)
+      .bindPopup(this.rowMenuKey === row.key, {
+        builder: this.RowActionMenu,
+        placement: this.rowMenuAbove ? Placement.TopRight : Placement.BottomRight,
+        enableArrow: true,
+        arrowWidth: 12,
+        arrowHeight: 6,
+        autoCancel: true,
+        mask: false,
+        popupColor: this.pal().card,
+        radius: 18,
+        width: 224,
+        onStateChange: (event: PopupStateChangeParam) => {
+          if (this.rowMenuKey === row.key && !event.isVisible) {
+            this.rowMenuKey = ''
+            this.rowActionBusy = false
+          }
         }
       })
+      .onAreaChange((oldValue: Area, newValue: Area) => {
+        this.rowMenuTops.set(row.key, this.areaGlobalTop(newValue))
+      })
+    }
+    .width('100%')
+    .padding({ left: 10 + row.depth * 14, right: 6, top: 8, bottom: 8 })
+    .alignItems(VerticalAlign.Center)
+    .borderRadius(14)
+    .backgroundColor(this.editMode ? (this.sessionSelected(row.sessionId) ?
+      this.pal().selectedRowBg : '#00000000') :
+      (this.currentPage === 'chat' && this.activeSessionId === row.sessionId ?
+        this.pal().selectedRowBg : '#00000000'))
+    .accessibilityDescription(this.sessionRowAccessibilityDescription(row.sessionId))
+    .border({
+      width: this.draggingRowKey === row.key ? 1 : 0,
+      color: this.draggingRowKey === row.key ? this.pal().accent : '#00000000'
+    })
+    .scale({
+      x: this.draggingRowKey === row.key ? 1.025 : 1,
+      y: this.draggingRowKey === row.key ? 1.025 : 1
+    })
+    .shadow(this.draggingRowKey === row.key
+      ? { radius: 18, color: this.pal().shadow, offsetX: 0, offsetY: 8 }
+      : { radius: 0, color: '#00000000', offsetX: 0, offsetY: 0 })
+    .zIndex(this.draggingRowKey === row.key ? 3 : 0)
+    .animation({ duration: 160, curve: Curve.EaseOut })
+    .onTouch((event: TouchEvent) => {
+      if (event.type === TouchType.Down) {
+        if (event.touches.length > 0) {
+          this.beginRowLongPress(row, event.touches[0].windowX, event.touches[0].windowY)
+        }
+      } else if (event.type === TouchType.Move) {
+        if (event.touches.length > 0) {
+          this.moveRowLongPress(row, event.touches[0].windowX, event.touches[0].windowY)
+        }
+      } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+        this.clearRowLongPress()
+        if (this.editMode) {
+          this.draggingRowKey = ''
+        }
+      }
+    })
+    .onClick(() => {
+      if (this.dotClickKey === row.key) {
+        this.dotClickKey = ''
+        return
+      }
+      if (this.editMode) {
+        this.toggleSessionSelected(row.sessionId)
+        return
+      }
+      if (this.consumeLongPressClick(row)) {
+        return
+      }
+      if (this.isSessionArchived(row.sessionId)) {
+        promptAction.showToast({
+          message: this.t('已归档的对话，取消归档后才能打开',
+            'This conversation is archived. Unarchive it to open it.'),
+          duration: 2000
+        })
+        return
+      }
+      const session: SessionInfo | undefined = this.sessionById(row.sessionId)
+      if (session === undefined) {
+        return
+      }
+      this.openSession(session)
+      if (!this.isWide) {
+        this.showSidebar = false
+      }
+    })
   }
 
   @Builder
@@ -2536,122 +3644,54 @@ struct Index {
 
       if (this.sessionRows().length > 0) {
         List() {
-          ForEach(this.sessionRows(), (row: SessionListRow) => {
-            ListItem() {
-              if (row.kind === 'workspace') {
-                Row() {
-                  this.AppIcon('workspace', 13, 'muted')
-                  Text(row.title)
-                    .fontSize(this.fs(12))
-                    .fontWeight(FontWeight.Medium)
-                    .fontColor(this.pal().textMuted)
-                    .maxLines(1)
-                    .textOverflow({ overflow: TextOverflow.Ellipsis })
-                    .layoutWeight(1)
-                    .margin({ left: 6 })
+          if (this.dragReorderEnabled()) {
+            ForEach(this.sessionRows(), (row: SessionListRow) => {
+              ListItem() {
+                if (row.kind === 'workspace' || row.kind === 'ungrouped') {
+                  this.SidebarGroupRow(row)
+                } else {
+                  this.SidebarSessionRow(row)
                 }
-                .width('100%')
-                .padding({ left: 10 + row.depth * 14, right: 12, top: 10, bottom: 4 })
-              } else {
-                Row() {
-                  if (this.multiSelect) {
-                    Stack({ alignContent: Alignment.Center }) {
-                      if (this.sessionSelected(row.sessionId)) {
-                        this.AppIcon('check_circle', 20, 'accent')
-                      } else {
-                        this.AppIcon('circle', 20, 'muted')
-                      }
-                    }
-                    .width(24)
-                    .height(28)
-                    .margin({ right: 4 })
-                  } else {
-                    if (this.isSessionPinned(row.sessionId)) {
-                      this.AppIcon('pin_fill', 13, 'secondary')
-                    }
-                    if (this.isSessionRunning(row.sessionId)) {
-                      Circle({ width: 7, height: 7 })
-                        .fill(this.pal().accent)
-                        .margin({ left: this.isSessionPinned(row.sessionId) ? 6 : 0, right: 6 })
-                    } else if (this.isSessionPinned(row.sessionId)) {
-                      Blank().width(6)
-                    }
-                  }
-                  Text(this.sessionTitleForRow(row.sessionId, row.title))
-                    .fontSize(this.fs(15))
-                    .fontWeight(((this.multiSelect && this.sessionSelected(row.sessionId)) ||
-                      (!this.multiSelect && this.currentPage === 'chat' &&
-                      this.activeSessionId === row.sessionId)) ?
-                    FontWeight.Medium : FontWeight.Regular)
-                    .fontColor(this.multiSelect ? (this.isSessionArchived(row.sessionId) ? this.pal().textMuted : this.pal().text) :
-                      (this.currentPage === 'chat' && this.activeSessionId === row.sessionId ?
-                      this.pal().selectedRowText : (this.isSessionArchived(row.sessionId) ? this.pal().textMuted : this.pal().text)))
-                    .maxLines(1)
-                    .textOverflow({ overflow: TextOverflow.Ellipsis })
-                    .layoutWeight(1)
-                  if (this.isSessionArchived(row.sessionId)) {
-                    Stack({ alignContent: Alignment.Center }) {
-                      this.AppIcon('archive', 13, 'muted')
-                    }
-                      .width(16)
-                      .height(20)
-                      .margin({ left: 6 })
-                  } else if (!this.multiSelect && this.dragReorderEnabled()) {
-                    Stack({ alignContent: Alignment.Center }) {
-                      this.AppIcon('drag_handle', 17, 'muted')
-                    }
-                    .width(24)
-                    .height(32)
-                    .margin({ left: 4 })
-                  } else if (!this.multiSelect && this.currentPage === 'chat' &&
-                    this.activeSessionId === row.sessionId) {
-                    Stack({ alignContent: Alignment.Center }) {
-                      this.AppIcon('more', 19, 'selected')
-                    }
-                      .margin({ left: 8 })
-                  }
-                }
-                .width('100%')
-                .padding({ left: 12 + row.depth * 14, right: 8, top: 10, bottom: 10 })
-                .backgroundColor(this.multiSelect ? (this.sessionSelected(row.sessionId) ?
-                  this.pal().selectedRowBg : '#00000000') :
-                  (this.currentPage === 'chat' && this.activeSessionId === row.sessionId ?
-                  this.pal().selectedRowBg : '#00000000'))
-                .borderRadius(14)
-                .onClick(() => {
-                  if (this.multiSelect) {
-                    this.toggleSessionSelected(row.sessionId)
-                    return
-                  }
-                  if (this.isSessionArchived(row.sessionId)) {
-                    promptAction.showToast({
-                      message: this.t('已归档的对话，取消归档后才能打开',
-                        'This conversation is archived. Unarchive it to open it.'),
-                      duration: 2000
-                    })
-                    return
-                  }
-                  const session: SessionInfo | undefined = this.sessionById(row.sessionId)
-                  if (session === undefined) {
-                    return
-                  }
-                  this.openSession(session)
-                  if (!this.isWide) {
-                    this.showSidebar = false
-                  }
-                })
               }
-            }
-          }, (row: SessionListRow): string => row.key + ':' + this.sessionGroupMode)
-            .onMove(this.dragReorderEnabled() ? (from: number, to: number): void => {
-              this.handleManualDrag(from, to)
-            } : undefined)
+            }, (row: SessionListRow): string => row.key + ':' + this.sessionGroupMode)
+              .onMove(
+                (from: number, to: number): void => {
+                  this.handleManualDrag(from, to)
+                },
+                {
+                  onLongPress: (index: number): void => {
+                    this.onRowDragLongPress(index)
+                  },
+                  onDragStart: (index: number): void => {
+                    this.onRowDragStart(index)
+                  },
+                  onDrop: (index: number): void => {
+                    this.onRowDragDrop(index)
+                  }
+                }
+              )
+          } else {
+            ForEach(this.sessionRows(), (row: SessionListRow) => {
+              ListItem() {
+                if (row.kind === 'workspace' || row.kind === 'ungrouped') {
+                  this.SidebarGroupRow(row)
+                } else {
+                  this.SidebarSessionRow(row)
+                }
+              }
+            }, (row: SessionListRow): string => row.key + ':' + this.sessionGroupMode)
+          }
         }
         .width('100%')
         .layoutWeight(1)
         .padding({ left: 8, right: 8 })
         .scrollBar(BarState.Off)
         .edgeEffect(EdgeEffect.Spring)
+        .onAreaChange((oldValue: Area, newValue: Area) => {
+          const top: number = this.areaGlobalTop(newValue)
+          this.sidebarListTop = top
+          this.sidebarListBottom = top + parseFloat(newValue.height.toString())
+        })
       } else {
         Column() {
           Text(this.emptySessionListLabel())
@@ -2664,61 +3704,52 @@ struct Index {
         .alignItems(HorizontalAlign.Center)
       }
 
-      if (this.multiSelect && this.selectedSessionIds.length > 0) {
-        Scroll() {
-          Row({ space: 8 }) {
-            if (this.canPinSelected()) {
-              this.SelectionAction('pin', '置顶', 'Pin')
-            }
-            if (this.canUnpinSelected()) {
-              this.SelectionAction('unpin', '取消置顶', 'Unpin')
-            }
-            if (this.canArchiveSelected()) {
-              this.SelectionAction('archive', '归档', 'Archive')
-            }
-            if (this.canUnarchiveSelected()) {
-              this.SelectionAction('unarchive', '取消归档', 'Unarchive')
-            }
-          }
-          .padding({ left: 10, right: 10, top: 8, bottom: 8 })
+      if (this.editMode) {
+        Row() {
+          this.EditFooterOption('pin')
+          Divider()
+            .vertical(true)
+            .height(18)
+            .color(this.pal().borderSoft)
+          this.EditFooterOption('archive')
         }
         .width('100%')
-        .scrollable(ScrollDirection.Horizontal)
-        .scrollBar(BarState.Off)
+        .height(52)
         .border({ width: { top: 1 }, color: this.pal().borderSoft })
-      }
-
-      Row() {
-        Stack({ alignContent: Alignment.Center }) {
-          this.AppIcon('person', 17, 'accent')
+        .alignItems(VerticalAlign.Center)
+      } else {
+        Row() {
+          Stack({ alignContent: Alignment.Center }) {
+            this.AppIcon('person', 17, 'accent')
+          }
+          .width(32)
+          .height(32)
+          .backgroundColor(this.pal().accentSoft)
+          .borderRadius(16)
+          .margin({ right: 10 })
+          Column() {
+            Text(this.deviceDisplayName(this.deviceName.length > 0 ? this.deviceName : 'DSH'))
+              .fontSize(this.fs(14))
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.pal().text)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+            Text(this.online ? this.t('电脑在线', 'Computer online') : this.t('电脑离线', 'Computer offline'))
+              .fontSize(this.fs(11))
+              .fontColor(this.online ? this.pal().success : this.pal().textMuted)
+              .margin({ top: 2 })
+          }
+          .alignItems(HorizontalAlign.Start)
+          .layoutWeight(1)
+          this.AppIcon('settings', 18, 'secondary')
         }
-        .width(32)
-        .height(32)
-        .backgroundColor(this.pal().accentSoft)
-        .borderRadius(16)
-        .margin({ right: 10 })
-        Column() {
-          Text(this.deviceDisplayName(this.deviceName.length > 0 ? this.deviceName : 'DSH'))
-            .fontSize(this.fs(14))
-            .fontWeight(FontWeight.Medium)
-            .fontColor(this.pal().text)
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-          Text(this.online ? this.t('电脑在线', 'Computer online') : this.t('电脑离线', 'Computer offline'))
-            .fontSize(this.fs(11))
-            .fontColor(this.online ? this.pal().success : this.pal().textMuted)
-            .margin({ top: 2 })
-        }
-        .alignItems(HorizontalAlign.Start)
-        .layoutWeight(1)
-        this.AppIcon('settings', 18, 'secondary')
+        .width('100%')
+        .padding({ left: 16, right: 16, top: 10, bottom: 12 })
+        .border({ width: { top: 1 }, color: this.pal().borderSoft })
+        .onClick(() => {
+          this.openSettings()
+        })
       }
-      .width('100%')
-      .padding({ left: 16, right: 16, top: 10, bottom: 12 })
-      .border({ width: { top: 1 }, color: this.pal().borderSoft })
-      .onClick(() => {
-        this.openSettings()
-      })
     }
     .width(270)
     .height('100%')
@@ -2879,22 +3910,23 @@ struct Index {
   }
 
   @Builder
-  MarkdownInline(source: string, size: number, lineHeight: number, color: string) {
+  MarkdownInline(source: string, size: number, lineHeight: number, color: string,
+    weight: FontWeight, align: TextAlign) {
     Text() {
       ForEach(parseMarkdownInline(source), (segment: MdSegment) => {
         Span(segment.text)
-          .fontSize(this.fs(size))
+          .fontSize(this.fs(segment.code ? size * 0.875 : size))
           .fontColor(segment.link.length > 0 ? this.pal().accent : color)
-          .fontWeight(segment.bold ? FontWeight.Bold : FontWeight.Normal)
+          .fontWeight(segment.bold ? FontWeight.Bold :
+            (segment.link.length > 0 && weight === FontWeight.Normal ? FontWeight.Medium : weight))
           .fontStyle(segment.italic ? FontStyle.Italic : FontStyle.Normal)
           .fontFamily(segment.code ? 'monospace' : 'HarmonyOS Sans')
           .textBackgroundStyle({
-            color: segment.code ? this.pal().surfaceSoft : '#00000000',
+            color: segment.code ? this.markdownInlineBg() : '#00000000',
             radius: 4
           })
           .decoration({
-            type: segment.strike ? TextDecorationType.LineThrough :
-              (segment.link.length > 0 ? TextDecorationType.Underline : TextDecorationType.None),
+            type: segment.strike ? TextDecorationType.LineThrough : TextDecorationType.None,
             color: segment.link.length > 0 ? this.pal().accent : color
           })
           .onClick(() => {
@@ -2902,119 +3934,201 @@ struct Index {
               this.openMarkdownLink(segment.link)
             }
           })
-      }, (segment: MdSegment) => segment.id)
+      }, (segment: MdSegment) => segment.id + ':' + segment.text.length)
     }
     .width('100%')
     .fontSize(this.fs(size))
     .lineHeight(this.fs(lineHeight))
     .fontColor(color)
+    .fontWeight(weight)
+    .textAlign(align)
     .copyOption(CopyOptions.LocalDevice)
   }
 
   @Builder
-  MarkdownBlockView(block: MdBlock) {
+  MarkdownCodeBlock(block: MdBlock, scope: string) {
+    Column() {
+      Row() {
+        Text(block.lang.length > 0 ? block.lang : 'text')
+          .fontSize(this.fs(11))
+          .lineHeight(this.fs(18))
+          .fontFamily('monospace')
+          .fontColor(this.pal().textMuted)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .layoutWeight(1)
+        Text(this.copiedCodeId === this.markdownCopyKey(scope, block.id)
+          ? this.t('已复制', 'Copied') : this.t('复制', 'Copy'))
+          .fontSize(this.fs(11))
+          .lineHeight(this.fs(18))
+          .fontColor(this.pal().textSecondary)
+          .padding({ left: 10, right: 2, top: 3, bottom: 3 })
+          .onClick(() => {
+            this.copyMarkdownCode(block, scope)
+          })
+      }
+      .width('100%')
+      .padding({ left: 14, right: 14, top: 9, bottom: 9 })
+      .alignItems(VerticalAlign.Center)
+      .backgroundColor(this.markdownBannerBg())
+      Text() {
+        ForEach(highlightCode(block.raw, block.lang), (token: MdCodeToken) => {
+          Span(token.text)
+            .fontColor(this.markdownCodeColor(token.kind))
+        }, (token: MdCodeToken) => token.id + ':' + token.kind + ':' + token.text.length)
+      }
+      .width('100%')
+      .fontSize(this.fs(11))
+      .lineHeight(this.fs(19))
+      .fontFamily('monospace')
+      .fontColor(this.pal().text)
+      .padding(16)
+      .copyOption(CopyOptions.LocalDevice)
+    }
+    .width('100%')
+    .backgroundColor(this.markdownCodeBg())
+    .borderRadius(10)
+    .clip(true)
+    .margin({ top: block.gapTop })
+  }
+
+  @Builder
+  MarkdownTable(block: MdBlock) {
+    Scroll() {
+      Column() {
+        ForEach(block.rows, (row: MdRow) => {
+          Row() {
+            ForEach(row.cells, (cell: string, column: number) => {
+              Column() {
+                this.MarkdownInline(cell, 13, 22, this.pal().text,
+                  row.header ? FontWeight.Medium : FontWeight.Normal,
+                  this.markdownCellAlign(block, column))
+              }
+              .width(this.markdownColumnWidth(block, column))
+              .padding({
+                left: column === 0 ? 0 : 12,
+                right: column === row.cells.length - 1 ? 0 : 12,
+                top: 10,
+                bottom: 10
+              })
+              .alignItems(this.markdownCellHorizontal(block, column))
+            }, (cell: string, column: number) => row.id + ':' + column + ':' + cell.length)
+          }
+          .width(this.markdownTableWidth(block))
+          .alignItems(VerticalAlign.Top)
+          .border({ width: { bottom: 1 }, color: this.markdownBorder() })
+        }, (row: MdRow) => row.id + ':' + row.cells.join('|').length)
+      }
+      .width(this.markdownTableWidth(block))
+      .alignItems(HorizontalAlign.Start)
+    }
+    .scrollable(ScrollDirection.Horizontal)
+    .scrollBar(BarState.Off)
+    .edgeEffect(EdgeEffect.None)
+    .align(Alignment.Start)
+    .width('100%')
+    .margin({ top: block.gapTop })
+  }
+
+  @Builder
+  MarkdownList(block: MdBlock) {
+    Column({ space: 6 }) {
+      ForEach(block.items, (item: MdListItem) => {
+        Row() {
+          if (item.task) {
+            if (item.ordered) {
+              Text(item.marker)
+                .fontSize(this.fs(14))
+                .lineHeight(this.fs(24))
+                .fontColor(this.pal().textSecondary)
+                .width(28)
+                .textAlign(TextAlign.End)
+            }
+            Stack({ alignContent: Alignment.Center }) {
+              if (item.checked) {
+                this.AppIcon('check', 11, 'onAccent')
+              }
+            }
+            .width(16)
+            .height(16)
+            .borderRadius(4)
+            .backgroundColor(item.checked ? this.pal().accent : '#00000000')
+            .border({
+              width: item.checked ? 0 : 1.5,
+              color: item.checked ? this.pal().accent : this.pal().textMuted
+            })
+            .margin({ top: 4, right: 8 })
+          } else {
+            Text(item.marker)
+              .fontSize(this.fs(14))
+              .lineHeight(this.fs(24))
+              .fontColor(this.pal().textSecondary)
+              .width(item.ordered ? 28 : 18)
+              .textAlign(item.ordered ? TextAlign.End : TextAlign.Center)
+          }
+          Column() {
+            this.MarkdownInline(item.raw, 14, 24, this.pal().text, FontWeight.Normal, TextAlign.Start)
+          }
+          .layoutWeight(1)
+          .alignItems(HorizontalAlign.Start)
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Top)
+        .padding({ left: item.indent * 18 + 2, right: 2 })
+      }, (item: MdListItem) => item.id + ':' + item.raw.length + ':' + item.checked)
+    }
+    .width('100%')
+    .alignItems(HorizontalAlign.Start)
+    .margin({ top: block.gapTop })
+  }
+
+  @Builder
+  MarkdownBlockView(block: MdBlock, scope: string) {
     if (block.kind === 'heading') {
       Column() {
         this.MarkdownInline(block.raw, this.markdownHeadingSize(block.level),
-          this.markdownHeadingSize(block.level) + 8, this.pal().text)
-      }
-      .width('100%')
-      .margin({ top: block.level <= 2 ? 10 : 6, bottom: 2 })
-    } else if (block.kind === 'code') {
-      Column() {
-        if (block.lang.length > 0) {
-          Text(block.lang)
-            .fontSize(this.fs(11))
-            .fontFamily('monospace')
-            .fontColor(this.pal().textMuted)
-            .margin({ bottom: 6 })
-        }
-        Text(block.raw.length > 0 ? block.raw : ' ')
-          .width('100%')
-          .fontSize(this.fs(13))
-          .lineHeight(this.fs(20))
-          .fontFamily('monospace')
-          .fontColor(this.pal().text)
-          .copyOption(CopyOptions.LocalDevice)
+          this.markdownHeadingLine(block.level), this.pal().text,
+          this.markdownHeadingWeight(block.level), TextAlign.Start)
       }
       .width('100%')
       .alignItems(HorizontalAlign.Start)
-      .padding({ left: 12, right: 12, top: 10, bottom: 10 })
-      .backgroundColor(this.pal().surfaceSoft)
-      .borderRadius(12)
-      .border({ width: 1, color: this.pal().borderSoft })
-      .margin({ top: 6, bottom: 6 })
+      .margin({ top: block.gapTop })
+    } else if (block.kind === 'code') {
+      this.MarkdownCodeBlock(block, scope)
     } else if (block.kind === 'rule') {
       Divider()
-        .color(this.pal().borderSoft)
         .strokeWidth(1)
-        .margin({ top: 10, bottom: 10 })
+        .color(this.markdownRuleColor())
+        .margin({ top: block.gapTop })
     } else if (block.kind === 'table') {
-      Scroll() {
-        Column() {
-          ForEach(block.rows, (row: MdRow) => {
-            Row() {
-              ForEach(row.cells, (cell: string, cellIndex: number) => {
-                Column() {
-                  this.MarkdownInline(cell, 13, 20, this.pal().text)
-                }
-                .width(150)
-                .padding({ left: 8, right: 8, top: 6, bottom: 6 })
-                .alignItems(HorizontalAlign.Start)
-              }, (cell: string, cellIndex: number) => row.id + ':' + cellIndex)
-            }
-            .width(this.markdownTableWidth(row))
-            .backgroundColor(row.header ? this.pal().surfaceSoft : '#00000000')
-            .border({ width: { bottom: 1 }, color: this.pal().borderSoft })
-            .alignItems(VerticalAlign.Top)
-          }, (row: MdRow) => row.id)
-        }
-        .alignItems(HorizontalAlign.Start)
-      }
-      .scrollable(ScrollDirection.Horizontal)
-      .scrollBar(BarState.Off)
-      .width('100%')
-      .margin({ top: 6, bottom: 6 })
-      .border({ width: 1, color: this.pal().borderSoft })
-      .borderRadius(12)
+      this.MarkdownTable(block)
     } else if (block.kind === 'list') {
-      Row() {
-        Text(block.marker)
-          .fontSize(this.fs(15))
-          .lineHeight(this.fs(26))
-          .fontColor(this.pal().textSecondary)
-          .width(block.ordered ? 30 : 16)
-        Column() {
-          this.MarkdownInline(block.raw, 16, 26, this.pal().text)
-        }
-        .layoutWeight(1)
-      }
-      .width('100%')
-      .alignItems(VerticalAlign.Top)
-      .padding({ left: 8 + block.indent * 14, right: 2, top: 2, bottom: 2 })
+      this.MarkdownList(block)
     } else if (block.kind === 'quote') {
       Column() {
-        this.MarkdownInline(block.raw, 15, 24, this.pal().textSecondary)
+        this.MarkdownInline(block.raw, 14, 24, this.pal().text, FontWeight.Normal, TextAlign.Start)
       }
       .width('100%')
-      .padding({ left: 12, right: 4, top: 4, bottom: 4 })
-      .margin({ top: 4, bottom: 4 })
-      .border({ width: { left: 3 }, color: this.pal().accentBorder })
+      .alignItems(HorizontalAlign.Start)
+      .padding({ left: 14 })
+      .border({ width: { left: 2 }, color: this.pal().textMuted })
+      .margin({ top: block.gapTop })
     } else {
       Column() {
-        this.MarkdownInline(block.raw, 16, 26, this.pal().text)
+        this.MarkdownInline(block.raw, 14, 24, this.pal().text, FontWeight.Normal, TextAlign.Start)
       }
       .width('100%')
-      .margin({ top: 2, bottom: 2 })
+      .alignItems(HorizontalAlign.Start)
+      .margin({ top: block.gapTop })
     }
   }
 
   @Builder
-  MarkdownView(source: string) {
+  MarkdownView(source: string, scope: string) {
     Column() {
       ForEach(parseMarkdown(source), (block: MdBlock) => {
-        this.MarkdownBlockView(block)
-      }, (block: MdBlock) => block.id + ':' + block.kind)
+        this.MarkdownBlockView(block, scope)
+      }, (block: MdBlock) => this.markdownBlockKey(block))
     }
     .width('100%')
     .alignItems(HorizontalAlign.Start)
@@ -3067,7 +4181,7 @@ struct Index {
     } else if (message.kind === 'assistant') {
       Row() {
         Column() {
-          this.MarkdownView(message.text)
+          this.MarkdownView(message.text, message.id)
         }
         .alignItems(HorizontalAlign.Start)
         .width('100%')
@@ -3151,7 +4265,7 @@ struct Index {
           .alignItems(HorizontalAlign.Start)
         }
         if (this.liveText.length > 0) {
-          this.MarkdownView(this.liveText + '▍')
+          this.MarkdownView(this.liveText + '▍', 'live')
         }
         if (this.running && this.liveText.length === 0 && this.liveReasoning.length === 0) {
           Row() {
@@ -3401,7 +4515,7 @@ struct Index {
         (this.online ? this.t('在线', 'Online') : this.t('离线', 'Offline'))
     }
     if (kind === 'version') {
-      return '0.2.0-alpha.3'
+      return '0.3.0-alpha.1'
     }
     return ''
   }
@@ -3964,6 +5078,165 @@ struct Index {
       }
       .width('86%')
       .constraintSize({ maxWidth: 360 })
+      .backgroundColor(this.pal().card)
+      .borderRadius(24)
+      .shadow({ radius: 30, color: this.pal().shadow, offsetY: 10 })
+    }
+    .width('100%')
+    .height('100%')
+  }
+
+  @Builder
+  RenameDialog() {
+    Stack({ alignContent: Alignment.Top }) {
+      Column()
+        .width('100%')
+        .height('100%')
+        .backgroundColor(this.pal().scrim)
+        .onClick(() => {
+          this.closeRenameDialog()
+        })
+      Column() {
+        Text(this.renameKind === 'session'
+          ? this.t('重命名对话', 'Rename conversation')
+          : this.t('重命名工作区', 'Rename workspace'))
+          .fontSize(this.fs(18))
+          .fontWeight(FontWeight.Medium)
+          .fontColor(this.pal().text)
+          .margin({ top: 22 })
+        TextInput({ text: this.renameDraft, placeholder: this.t('输入标题', 'Enter a title') })
+          .id('rename-input')
+          .width('100%')
+          .height(46)
+          .margin({ top: 14 })
+          .fontSize(this.fs(15))
+          .fontColor(this.pal().text)
+          .placeholderColor(this.pal().textMuted)
+          .backgroundColor(this.pal().surfaceSoft)
+          .borderRadius(12)
+          .padding({ left: 12, right: 12 })
+          .enterKeyType(EnterKeyType.Done)
+          .onChange((value: string) => {
+            this.renameDraft = value
+            this.renameError = ''
+          })
+          .onSubmit(() => {
+            this.saveRename()
+          })
+        if (this.renameError.length > 0) {
+          Text(this.renameError)
+            .fontSize(this.fs(12))
+            .lineHeight(this.fs(18))
+            .fontColor(this.pal().danger)
+            .width('100%')
+            .margin({ top: 8 })
+        }
+        Row() {
+          Text(this.t('取消', 'Cancel'))
+            .fontSize(this.fs(15))
+            .fontColor(this.pal().textSecondary)
+            .textAlign(TextAlign.Center)
+            .layoutWeight(1)
+            .height(52)
+            .onClick(() => {
+              this.closeRenameDialog()
+            })
+          Column()
+            .width(1)
+            .height(42)
+            .backgroundColor(this.pal().borderSoft)
+          Text(this.renameBusy ? this.t('保存中…', 'Saving…') : this.t('保存', 'Save'))
+            .fontSize(this.fs(15))
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.renameBusy ? this.pal().textMuted : this.pal().accent)
+            .textAlign(TextAlign.Center)
+            .layoutWeight(1)
+            .height(52)
+            .onClick(() => {
+              this.saveRename()
+            })
+        }
+        .width('100%')
+        .height(52)
+        .margin({ top: 16 })
+        .border({ width: { top: 1 }, color: this.pal().borderSoft })
+      }
+      .width('88%')
+      .constraintSize({ maxWidth: 400 })
+      .margin({ top: 72 })
+      .padding({ left: 20, right: 20, top: 0, bottom: 0 })
+      .backgroundColor(this.pal().card)
+      .borderRadius(24)
+      .shadow({ radius: 30, color: this.pal().shadow, offsetY: 10 })
+    }
+    .width('100%')
+    .height('100%')
+  }
+
+  @Builder
+  ActionConfirmDialog() {
+    Stack({ alignContent: Alignment.Center }) {
+      Column()
+        .width('100%')
+        .height('100%')
+        .backgroundColor(this.pal().scrim)
+        .onClick(() => {
+          this.closeConfirmDialog()
+        })
+      Column() {
+        Text(this.confirmTitle())
+          .fontSize(this.fs(18))
+          .fontWeight(FontWeight.Medium)
+          .fontColor(this.pal().text)
+          .margin({ top: 22 })
+        Text(this.confirmMessage())
+          .fontSize(this.fs(13))
+          .lineHeight(this.fs(20))
+          .fontColor(this.pal().textSecondary)
+          .width('100%')
+          .textAlign(TextAlign.Start)
+          .margin({ top: 10 })
+        if (this.confirmError.length > 0) {
+          Text(this.confirmError)
+            .fontSize(this.fs(12))
+            .lineHeight(this.fs(18))
+            .fontColor(this.pal().danger)
+            .width('100%')
+            .margin({ top: 8 })
+        }
+        Row() {
+          Text(this.t('取消', 'Cancel'))
+            .fontSize(this.fs(15))
+            .fontColor(this.pal().textSecondary)
+            .textAlign(TextAlign.Center)
+            .layoutWeight(1)
+            .height(52)
+            .onClick(() => {
+              this.closeConfirmDialog()
+            })
+          Column()
+            .width(1)
+            .height(42)
+            .backgroundColor(this.pal().borderSoft)
+          Text(this.confirmBusy ? this.t('处理中…', 'Working…') : this.confirmActionLabel())
+            .fontSize(this.fs(15))
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.confirmIsDestructive() ? this.pal().danger : this.pal().accent)
+            .textAlign(TextAlign.Center)
+            .layoutWeight(1)
+            .height(52)
+            .onClick(() => {
+              this.saveConfirmedAction()
+            })
+        }
+        .width('100%')
+        .height(52)
+        .margin({ top: 18 })
+        .border({ width: { top: 1 }, color: this.pal().borderSoft })
+      }
+      .width('86%')
+      .constraintSize({ maxWidth: 380 })
+      .padding({ left: 22, right: 22, top: 0, bottom: 0 })
       .backgroundColor(this.pal().card)
       .borderRadius(24)
       .shadow({ radius: 30, color: this.pal().shadow, offsetY: 10 })

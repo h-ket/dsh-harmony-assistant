@@ -81,6 +81,44 @@ export interface SessionActionResponse {
   error?: ApiError
 }
 
+export interface SessionRenameResponse {
+  ok?: boolean
+  sessionId?: string
+  title?: string
+  error?: ApiError
+}
+
+export interface SessionDeleteResponse {
+  ok?: boolean
+  deleted?: boolean
+  sessionId?: string
+  error?: ApiError
+}
+
+export interface WorkspaceRenameResponse {
+  ok?: boolean
+  workspaceId?: string
+  title?: string
+  error?: ApiError
+}
+
+export interface WorkspaceArchiveAllResponse {
+  ok?: boolean
+  workspaceId?: string
+  newlyArchivedSessionIds?: string[]
+  archivedSessionIds?: string[]
+  error?: ApiError
+}
+
+export interface WorkspaceMutationResponse {
+  ok?: boolean
+  workspaceId?: string
+  archived?: boolean
+  deleted?: boolean
+  ungroupedSessionIds?: string[]
+  error?: ApiError
+}
+
 export interface DeviceListResponse {
   ok?: boolean
   currentDeviceId?: string

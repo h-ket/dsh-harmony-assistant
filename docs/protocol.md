@@ -13,7 +13,7 @@
 ### `GET /v1/health`（无需令牌）
 
 ```json
-{ "ok": true, "service": "dsh-harmony-assistant-gateway", "protocol": 1, "version": "0.2.0-alpha.3" }
+{ "ok": true, "service": "dsh-harmony-assistant-gateway", "protocol": 1, "version": "0.3.0-alpha.1" }
 ```
 
 ### `POST /v1/pair`（无需令牌）
@@ -28,7 +28,7 @@
   "protocol": 1,
   "token": "<只返回一次的随机设备令牌>",
   "device": { "id": "...", "name": "MatePad", "createdAt": 0 },
-  "server": { "name": "DSH", "version": "0.2.0-alpha.3" },
+  "server": { "name": "DSH", "version": "0.3.0-alpha.1" },
   "defaultWorkspaceId": "<移动对话工作区 id>"
 }
 ```
@@ -51,7 +51,7 @@
 {
   "ok": true,
   "protocol": 1,
-  "gateway": { "version": "0.2.0-alpha.3", "startedAt": 0 },
+  "gateway": { "version": "0.3.0-alpha.1", "startedAt": 0 },
   "device": { "id": "...", "name": "MatePad" },
   "defaultWorkspaceId": "ws-mobile",
   "workspaces": [
@@ -66,13 +66,21 @@
 }
 ```
 
+`workspaces` 返回全部已注册工作区（包括暂无会话的工作区），但会排除 DSH Archive Manager
+标记为已归档的工作区；对应工作区的会话也从 `sessions` 排除，而不会变成未分组。
 `sessions` 是 DSH 当前可见的普通顶层会话（不含空白会话、子代理会话），包含已归档会话，
-按更新时间降序；App 根据视图筛选条件决定是否显示。`workspaces[].parentId` 仅在存在路径
-严格为其祖先的已注册工作区时出现（用于 `Workspace Tree` 分组），根工作区省略该字段。
+按更新时间降序；App 根据视图筛选条件决定是否显示。已删除工作区留下或原本未归属任何
+工作区的可见会话仍有 `workspaceId` 字段，但值为空字符串 `""`（Ungrouped / 未分组）。
+`workspaces[].parentId` 仅在存在路径严格为其祖先的已注册工作区时出现（用于
+`Workspace Tree` 分组），根工作区省略该字段。
 `archivedSessionIds` / `pinnedSessionIds` 直接来自 DSH `workspaceRegistry`，是客户端视图的
 唯一归档/置顶依据；归档会话在 App 中只读，取消归档后才能打开。App 通过下面的
 `POST /v1/sessions/actions` 批量置顶/取消置顶或归档/取消归档。
 标题来自 DSH 的 `title` 投影；缺失时回退为“新对话”。
+
+归档工作区的过滤读取自可选 `@michengai/dsh-archive-manager` overlay 的
+`archivedWorkspacesReadOnly()`；未安装该插件时按“没有归档工作区”处理。工作区删除仍由
+DSH 核心 `workspaceRegistry.delete` 完成（见下文）。
 
 `GET /v1/sessions` 同样返回 `sessions`、`archivedSessionIds` 和 `pinnedSessionIds`（支持
 现有 `workspaceId` 查询参数）。
@@ -114,6 +122,71 @@
   `/v1/bootstrap` 同步权威状态。`workspaceRegistry` 缺少对应方法时返回 503
   `sessions/actions-unavailable`。
 
+### `POST /v1/sessions/:id/rename`
+
+请求：`{ "title": "新的会话标题" }`；标题去掉首尾空白后不能为空。调用 DSH
+`sessionController.rename()`，所以手机与电脑端使用同一标题投影；成功返回实际接受的
+标题：`{ "ok": true, "sessionId": "...", "title": "..." }`。空标题返回 400
+`sessions/title-required`，不可见/不存在的会话返回 404 `sessions/not-found`。
+
+### `POST /v1/sessions/:id/delete`
+
+永久删除一个会话，请求体为空或 `{}`。复用 Archive Manager overlay 的
+`workspaceRegistry.deleteSession(sessionId)`：清理由 DSH 管理的直播会话、子代理、
+投影缓存、转录与归档/置顶记账，并通知 DSH 移除该会话；不是只从手机侧隐藏。
+成功返回 `{ "ok": true, "deleted": true, "sessionId": "..." }`。
+
+- 运行中的会话返回 409 `workspace/session-active`，不强制停止生成；
+- 未启用 Archive Manager 或缺少 `deleteSession` 时返回 503
+  `sessions/delete-unavailable`，不会自行删除文件；
+- 目标不可见/不存在返回 404 `sessions/not-found`。
+
+### 工作区管理
+
+所有工作区动作都直接委托 DSH 注册表；成功响应均含 `ok: true`。`id` 不存在时返回 404
+`workspace/not-found`。默认的“移动对话”工作区可重命名，但归档与删除返回 409
+`workspace/default-protected`，保护 App 的新对话默认落点。
+
+#### `POST /v1/workspaces/:id/rename`
+
+请求：`{ "title": "新的工作区标题" }`。标题去掉首尾空白后不能为空；与任一其他已注册
+工作区重名返回 409 `workspace/name-conflict`；调用工作区实体的 `setTitle()` 并返回
+`{ "ok": true, "workspaceId": "...", "title": "..." }`。同名视为 no-op。
+
+#### `POST /v1/workspaces/:id/archive-all-sessions`
+
+原子归档该工作区中所有未归档会话，调用 DSH `workspaceRegistry.archiveAllSessions()`；
+工作区及其归属保留，已归档会话和置顶集合按 DSH 规则更新。有任一成员正在运行时
+整次操作不写入并返回 409 `workspace/sessions-active`。成功返回：
+
+```json
+{
+  "ok": true,
+  "workspaceId": "...",
+  "newlyArchivedSessionIds": ["session-..."],
+  "archivedSessionIds": ["session-..."]
+}
+```
+
+#### `POST /v1/workspaces/:id/archive`
+
+把整个工作区隐藏（不是删除会话）：要求 Archive Manager overlay 的
+`archiveWorkspace({ workspaceId })`，成功后该工作区及其会话从 `/v1/workspaces` 与
+`/v1/bootstrap` 消失；目录、会话与归属保留，可在电脑端 DSH 的归档管理器中恢复。
+工作区内有运行中的会话时返回 409 `workspace/sessions-active`（与归档全部会话一致）。
+缺少插件能力时返回 503 `workspaces/archive-unavailable`。成功返回
+`{ "ok": true, "workspaceId": "...", "archived": true }`。
+
+#### `POST /v1/workspaces/:id/delete`
+
+调用 DSH 核心 `workspaceRegistry.delete(workspaceId)` 移除工作区注册关系。目录与日志
+保留；其会话变成未分组（后续 `bootstrap.sessions` 中 `workspaceId` 为 `""`）。
+工作区内有运行中的会话时返回 409 `workspace/sessions-active`，不写入。成功返回：
+
+```json
+{ "ok": true, "workspaceId": "...", "deleted": true, "ungroupedSessionIds": ["session-..."] }
+```
+
 ### `POST /v1/sessions/:id/prompts`
 
 ```json
@@ -129,6 +202,7 @@
 
 - `text` 与 `images` 至少一项非空；最多 8 张图片，类型支持 png/jpeg/webp/gif。
 - `requestId` 用于把 App 的本地乐观消息与 DSH 持久化消息关联。
+- 已归档会话只读；网关在送入 DSH 前返回 409 `sessions/archived-readonly`，需先取消归档。
 - 响应：`{ "ok": true, "accepted": true, "requestId": "req-..." }`。
 
 ### `POST /v1/sessions/:id/cancel`
@@ -259,6 +333,12 @@
 | 404 | `sessions/not-found` | 置顶/归档目标会话不存在或不可见 |
 | 409 | `sessions/archived` / `workspace/session-active` | 已归档会话不能置顶；进行中会话不能归档 |
 | 503 | `sessions/actions-unavailable` | `workspaceRegistry` 不支持对应动作 |
+| 400 | `sessions/title-required` / `workspaces/title-required` / `session/title-invalid` | 会话或工作区标题为空/无效 |
+| 404 | `sessions/not-found` / `workspace/not-found` | 管理目标不存在或不可见 |
+| 409 | `workspace/name-conflict` / `workspace/default-protected` | 工作区重名 / 默认工作区受保护 |
+| 409 | `workspace/session-active` / `workspace/sessions-active` | 运行中的会话阻止删除或归档 |
+| 503 | `sessions/delete-unavailable` / `workspaces/archive-unavailable` | 未启用 Archive Manager overlay |
+| 503 | `workspaces/archive-all-unavailable` | 当前 DSH 注册表不支持归档全部会话 |
 | 413 | `gateway/body-too-large` | 请求体超过 64 MiB |
 | 429 | `gateway/rate-limited` | 配对失败次数过多 |
 | 400 | `preferences/bad-*` / `preferences/one-field` / `preferences/unknown-field` | 偏好请求不合法 |
@@ -273,4 +353,8 @@
 - 网关不认识的新插件事件被跳过，不会中断会话流；
 - `/v1/sessions/actions` 是 protocol 1 的新增路由；旧网关没有该路由时 App 只提示操作失败
   并重新同步会话，原有打开、发送和流式路径不受影响；
+- v0.3.0-alpha.1 新增会话重命名/删除与工作区重命名/归档/删除路由；旧网关返回 404 时
+  App 显示错误并保持原状，不影响既有会话流与偏好路径；
+- `sessions[].workspaceId == ""` 是 v0.3.0-alpha.1 的未分组会话表示；旧客户端可忽略该
+  新状态，不认识的字段仍按既有兼容承诺忽略；
 - 协议版本不匹配时 App 应当提示升级，而不是继续发送不理解的请求（当前首版 UI 假定 v1）。

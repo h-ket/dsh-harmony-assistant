@@ -87,19 +87,27 @@ async function setup(options = {}) {
   const temp = await mkdtemp(path.join(os.tmpdir(), 'dsh-harmony-gateway-'))
   const mobilePath = path.join(temp, 'mobile-chat')
   const stateDir = path.join(temp, 'state')
-  const workspace = { id: 'ws-mobile', title: '移动对话', path: mobilePath, sessionIds: ['session-existing'] }
-  const calls = { prompt: [], cancel: [], create: [], sessionActions: [] }
+  const workspace = {
+    id: 'ws-mobile', title: '移动对话', path: mobilePath, sessionIds: ['session-existing'],
+    async setTitle(title) { workspace.title = title },
+  }
+  const workspaces = [workspace]
+  const sessionItems = [{
+    sessionId: 'session-existing', updatedAt: 500,
+    running: Array.isArray(options.runningSessionIds) && options.runningSessionIds.includes('session-existing'),
+    blank: false,
+    agentAvailable: true, cwd: mobilePath, projections: { kind: 'sequenced', asOfSeq: 3, values: { title: '旧会话' } },
+  }]
+  const calls = {
+    prompt: [], cancel: [], create: [], sessionActions: [], workspaceActions: [],
+    sessionRenames: [], sessionDeletes: [],
+  }
   const followRequests = []
   const controller = {
     async list() {
       return {
         items: [
-          {
-            sessionId: 'session-existing', updatedAt: 500,
-            running: Array.isArray(options.runningSessionIds) && options.runningSessionIds.includes('session-existing'),
-            blank: false,
-            agentAvailable: true, cwd: mobilePath, projections: { kind: 'sequenced', asOfSeq: 3, values: { title: '旧会话' } },
-          },
+          ...sessionItems,
           { sessionId: 'session-blank', updatedAt: 600, running: false, blank: true, agentAvailable: true },
           { sessionId: 'session-child', parentSessionId: 'session-existing', updatedAt: 700, running: false, blank: false, agentAvailable: false },
         ],
@@ -116,6 +124,17 @@ async function setup(options = {}) {
     async cancel(request) {
       calls.cancel.push(request)
       return { accepted: true }
+    },
+    async rename(request) {
+      calls.sessionRenames.push(request)
+      if (!request.title || !request.title.trim()) {
+        const error = new Error('title must not be blank')
+        error.code = 'session/title-invalid'
+        throw error
+      }
+      const item = sessionItems.find(session => session.sessionId === request.sessionId)
+      if (item) item.projections.values.title = request.title
+      return { title: request.title, seq: 10 }
     },
     async *follow(request, signal) {
       followRequests.push(request)
@@ -134,12 +153,22 @@ async function setup(options = {}) {
   }
   let archivedIds = [...(options.archivedSessionIds || [])]
   let pinnedIds = [...(options.pinnedSessionIds || [])]
+  let archivedWorkspaceIds = []
   const registry = {
-    list: () => [workspace],
+    list: () => workspaces,
+    get(id) {
+      return workspaces.find(item => item.id === id)
+    },
     async create(dir, title) {
       assert.equal(dir, mobilePath)
       workspace.title = title
       return workspace
+    },
+    async delete(workspaceId) {
+      const index = workspaces.findIndex(item => item.id === workspaceId)
+      if (index < 0) return false
+      workspaces.splice(index, 1)
+      return true
     },
     get archivedSessionIds() {
       return archivedIds
@@ -164,13 +193,50 @@ async function setup(options = {}) {
       calls.sessionActions.push({ action: 'unarchive', sessionId })
       archivedIds = archivedIds.filter(id => id !== sessionId)
     },
+    async archiveAllSessions(workspaceId) {
+      calls.workspaceActions.push({ action: 'archive-all-sessions', workspaceId })
+      const target = workspaces.find(item => item.id === workspaceId)
+      if (!target) return undefined
+      const candidates = target.sessionIds.filter(id => !archivedIds.includes(id))
+      if (candidates.some(id => sessionItems.some(session => session.sessionId === id && session.running))) {
+        const error = new Error('workspace sessions are active')
+        error.name = 'WorkspaceActiveSessionsError'
+        throw error
+      }
+      archivedIds = [...archivedIds, ...candidates]
+      pinnedIds = pinnedIds.filter(id => !candidates.includes(id))
+      return candidates
+    },
+    async archiveWorkspace(input) {
+      calls.workspaceActions.push({ action: 'archive', workspaceId: input?.workspaceId })
+      if (!workspaces.some(item => item.id === input?.workspaceId)) throw new Error('workspace not found')
+      if (!archivedWorkspaceIds.includes(input.workspaceId)) archivedWorkspaceIds.push(input.workspaceId)
+      return { archivedWorkspaces: archivedWorkspaceIds.map(workspaceId => ({ workspaceId, archivedAt: 1 })) }
+    },
+    async archivedWorkspacesReadOnly() {
+      return { archivedWorkspaces: archivedWorkspaceIds.map(workspaceId => ({ workspaceId, archivedAt: 1 })) }
+    },
+    async deleteSession(sessionId) {
+      calls.sessionDeletes.push(sessionId)
+      const index = sessionItems.findIndex(session => session.sessionId === sessionId)
+      if (index >= 0) sessionItems.splice(index, 1)
+      for (const item of workspaces) item.sessionIds = item.sessionIds.filter(id => id !== sessionId)
+      archivedIds = archivedIds.filter(id => id !== sessionId)
+      pinnedIds = pinnedIds.filter(id => id !== sessionId)
+      return { deleted: true }
+    },
+  }
+  if (options.disableArchiveManager) {
+    delete registry.archiveWorkspace
+    delete registry.archivedWorkspacesReadOnly
+    delete registry.deleteSession
   }
   const fakeSettings = options.noSettings ? null : createFakeSettings(options)
   const ctx = { sessionController: controller, workspaceRegistry: registry }
   if (fakeSettings) ctx.settings = fakeSettings.service
   const gateway = new HarmonyGateway(ctx, { host: '127.0.0.1', port: 0, stateDir, mobileWorkspacePath: mobilePath, pairingCode: PAIR_CODE })
   await gateway.start()
-  return { gateway, temp, calls, followRequests, settings: fakeSettings }
+  return { gateway, temp, calls, followRequests, settings: fakeSettings, workspaces, sessionItems }
 }
 
 function url(gateway, pathname) {
@@ -629,5 +695,294 @@ test('session actions validate action, ids, archived pinning and unknown session
   } finally {
     await gateway.stop()
     await rm(temp, { recursive: true, force: true })
+  }
+})
+
+test('session rename trims titles, persists in the session projection and validates input', async () => {
+  const { gateway, temp, calls } = await setup()
+  try {
+    const headers = await pairHeaders(gateway)
+    const post = async (sessionId, body) => {
+      const response = await fetch(url(gateway, `/v1/sessions/${sessionId}/rename`), {
+        method: 'POST',
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+      return { status: response.status, body: await response.json() }
+    }
+    const renamed = await post('session-existing', { title: '  新标题  ' })
+    assert.equal(renamed.status, 200)
+    assert.equal(renamed.body.title, '新标题')
+    assert.deepEqual(calls.sessionRenames, [{ sessionId: 'session-existing', title: '新标题' }])
+    const bootstrap = await (await fetch(url(gateway, '/v1/bootstrap'), { headers })).json()
+    assert.equal(bootstrap.sessions[0].title, '新标题')
+    assert.equal((await post('session-existing', { title: '   ' })).status, 400)
+    assert.equal((await post('session-missing', { title: '新标题' })).status, 404)
+    assert.equal((await post('session-blank', { title: '新标题' })).status, 404)
+  } finally {
+    await gateway.stop()
+    await rm(temp, { recursive: true, force: true })
+  }
+})
+
+test('session delete calls the archive-manager registry method and rejects running sessions', async () => {
+  const first = await setup({ archivedSessionIds: ['session-existing'], pinnedSessionIds: ['session-existing'] })
+  try {
+    const headers = await pairHeaders(first.gateway)
+    const response = await fetch(url(first.gateway, '/v1/sessions/session-existing/delete'), {
+      method: 'POST', headers,
+    })
+    assert.equal(response.status, 200)
+    assert.deepEqual(await response.json(), { ok: true, deleted: true, sessionId: 'session-existing' })
+    assert.deepEqual(first.calls.sessionDeletes, ['session-existing'])
+    const bootstrap = await (await fetch(url(first.gateway, '/v1/bootstrap'), { headers })).json()
+    assert.deepEqual(bootstrap.sessions.map(session => session.id), [])
+    assert.deepEqual(bootstrap.archivedSessionIds, [])
+    assert.deepEqual(bootstrap.pinnedSessionIds, [])
+    const missing = await fetch(url(first.gateway, '/v1/sessions/session-existing/delete'), { method: 'POST', headers })
+    assert.equal(missing.status, 404)
+  } finally {
+    await first.gateway.stop()
+    await rm(first.temp, { recursive: true, force: true })
+  }
+
+  const second = await setup({ runningSessionIds: ['session-existing'] })
+  try {
+    const headers = await pairHeaders(second.gateway)
+    const response = await fetch(url(second.gateway, '/v1/sessions/session-existing/delete'), {
+      method: 'POST', headers,
+    })
+    assert.equal(response.status, 409)
+    assert.equal((await response.json()).error.code, 'workspace/session-active')
+    assert.deepEqual(second.calls.sessionDeletes, [])
+  } finally {
+    await second.gateway.stop()
+    await rm(second.temp, { recursive: true, force: true })
+  }
+})
+
+test('workspace rename persists through the registry and rejects blank or duplicate titles', async () => {
+  const { gateway, temp, workspaces } = await setup()
+  try {
+    const headers = await pairHeaders(gateway)
+    const rename = async (workspaceId, title) => {
+      const response = await fetch(url(gateway, `/v1/workspaces/${workspaceId}/rename`), {
+        method: 'POST',
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title }),
+      })
+      return { status: response.status, body: await response.json() }
+    }
+    const renamed = await rename('ws-mobile', '  我的工作区  ')
+    assert.equal(renamed.status, 200)
+    assert.equal(renamed.body.title, '我的工作区')
+    assert.equal(workspaces[0].title, '我的工作区')
+    const bootstrap = await (await fetch(url(gateway, '/v1/bootstrap'), { headers })).json()
+    assert.equal(bootstrap.workspaces[0].title, '我的工作区')
+    workspaces.push({
+      id: 'ws-other', title: '其他', path: path.join(temp, 'other'), sessionIds: [],
+      async setTitle(title) { this.title = title },
+    })
+    assert.equal((await rename('ws-other', '我的工作区')).status, 409)
+    assert.equal((await rename('ws-mobile', '  ')).status, 400)
+    assert.equal((await rename('ws-missing', '新的')).status, 404)
+  } finally {
+    await gateway.stop()
+    await rm(temp, { recursive: true, force: true })
+  }
+})
+
+test('workspace delete removes only the registration and exposes its sessions as ungrouped', async () => {
+  const first = await setup()
+  try {
+    const headers = await pairHeaders(first.gateway)
+    const otherPath = path.join(first.temp, 'other')
+    first.workspaces.push({
+      id: 'ws-other', title: '其他', path: otherPath, sessionIds: ['session-other'],
+      async setTitle(title) { this.title = title },
+    })
+    first.sessionItems.push({
+      sessionId: 'session-other', updatedAt: 800, running: false, blank: false, agentAvailable: true,
+      cwd: otherPath, projections: { kind: 'sequenced', asOfSeq: 1, values: { title: '其他会话' } },
+    })
+    let bootstrap = await (await fetch(url(first.gateway, '/v1/bootstrap'), { headers })).json()
+    assert.equal(bootstrap.sessions.find(session => session.id === 'session-other').workspaceId, 'ws-other')
+    const response = await fetch(url(first.gateway, '/v1/workspaces/ws-other/delete'), {
+      method: 'POST', headers,
+    })
+    assert.equal(response.status, 200)
+    const deleted = await response.json()
+    assert.equal(deleted.deleted, true)
+    assert.deepEqual(deleted.ungroupedSessionIds, ['session-other'])
+    bootstrap = await (await fetch(url(first.gateway, '/v1/bootstrap'), { headers })).json()
+    assert.deepEqual(bootstrap.workspaces.map(workspace => workspace.id), ['ws-mobile'])
+    assert.equal(bootstrap.sessions.find(session => session.id === 'session-other').workspaceId, '')
+    const protectedDefault = await fetch(url(first.gateway, '/v1/workspaces/ws-mobile/delete'), {
+      method: 'POST', headers,
+    })
+    assert.equal(protectedDefault.status, 409)
+    assert.equal((await protectedDefault.json()).error.code, 'workspace/default-protected')
+  } finally {
+    await first.gateway.stop()
+    await rm(first.temp, { recursive: true, force: true })
+  }
+
+  const second = await setup()
+  try {
+    const headers = await pairHeaders(second.gateway)
+    const otherPath = path.join(second.temp, 'other')
+    second.workspaces.push({
+      id: 'ws-other', title: '其他', path: otherPath, sessionIds: ['session-other'],
+      async setTitle(title) { this.title = title },
+    })
+    second.sessionItems.push({
+      sessionId: 'session-other', updatedAt: 800, running: true, blank: false, agentAvailable: true,
+      cwd: otherPath, projections: { kind: 'sequenced', asOfSeq: 1, values: { title: '其他会话' } },
+    })
+    const response = await fetch(url(second.gateway, '/v1/workspaces/ws-other/delete'), {
+      method: 'POST', headers,
+    })
+    assert.equal(response.status, 409)
+    assert.equal((await response.json()).error.code, 'workspace/sessions-active')
+    assert.ok(second.workspaces.some(workspace => workspace.id === 'ws-other'))
+  } finally {
+    await second.gateway.stop()
+    await rm(second.temp, { recursive: true, force: true })
+  }
+})
+
+test('workspace archive hides only the archived workspace and its sessions', async () => {
+  const { gateway, temp, workspaces, sessionItems, calls } = await setup()
+  try {
+    const headers = await pairHeaders(gateway)
+    const otherPath = path.join(temp, 'other')
+    workspaces.push({
+      id: 'ws-other', title: '其他', path: otherPath, sessionIds: ['session-other'],
+      async setTitle(title) { this.title = title },
+    })
+    sessionItems.push({
+      sessionId: 'session-other', updatedAt: 800, running: false, blank: false, agentAvailable: true,
+      cwd: otherPath, projections: { kind: 'sequenced', asOfSeq: 1, values: { title: '其他会话' } },
+    })
+    const response = await fetch(url(gateway, '/v1/workspaces/ws-other/archive'), {
+      method: 'POST', headers,
+    })
+    assert.equal(response.status, 200)
+    assert.deepEqual(calls.workspaceActions, [{ action: 'archive', workspaceId: 'ws-other' }])
+    const bootstrap = await (await fetch(url(gateway, '/v1/bootstrap'), { headers })).json()
+    assert.deepEqual(bootstrap.workspaces.map(workspace => workspace.id), ['ws-mobile'])
+    assert.deepEqual(bootstrap.sessions.map(session => session.id), ['session-existing'])
+    const protectedDefault = await fetch(url(gateway, '/v1/workspaces/ws-mobile/archive'), {
+      method: 'POST', headers,
+    })
+    assert.equal(protectedDefault.status, 409)
+    assert.equal((await protectedDefault.json()).error.code, 'workspace/default-protected')
+  } finally {
+    await gateway.stop()
+    await rm(temp, { recursive: true, force: true })
+  }
+})
+
+test('workspace archive-all-sessions updates the archive set atomically and refuses active work', async () => {
+  const first = await setup()
+  try {
+    const headers = await pairHeaders(first.gateway)
+    const otherPath = path.join(first.temp, 'other')
+    first.workspaces.push({
+      id: 'ws-other', title: '其他', path: otherPath, sessionIds: ['session-other'],
+      async setTitle(title) { this.title = title },
+    })
+    first.sessionItems.push({
+      sessionId: 'session-other', updatedAt: 800, running: false, blank: false, agentAvailable: true,
+      cwd: otherPath, projections: { kind: 'sequenced', asOfSeq: 1, values: { title: '其他会话' } },
+    })
+    const response = await fetch(url(first.gateway, '/v1/workspaces/ws-other/archive-all-sessions'), {
+      method: 'POST', headers,
+    })
+    assert.equal(response.status, 200)
+    const body = await response.json()
+    assert.deepEqual(body.newlyArchivedSessionIds, ['session-other'])
+    assert.deepEqual(body.archivedSessionIds, ['session-other'])
+    const bootstrap = await (await fetch(url(first.gateway, '/v1/bootstrap'), { headers })).json()
+    assert.ok(bootstrap.workspaces.some(workspace => workspace.id === 'ws-other'))
+    assert.ok(bootstrap.archivedSessionIds.includes('session-other'))
+  } finally {
+    await first.gateway.stop()
+    await rm(first.temp, { recursive: true, force: true })
+  }
+
+  const second = await setup()
+  try {
+    const headers = await pairHeaders(second.gateway)
+    const otherPath = path.join(second.temp, 'other')
+    second.workspaces.push({
+      id: 'ws-other', title: '其他', path: otherPath, sessionIds: ['session-other'],
+      async setTitle(title) { this.title = title },
+    })
+    second.sessionItems.push({
+      sessionId: 'session-other', updatedAt: 800, running: true, blank: false, agentAvailable: true,
+      cwd: otherPath, projections: { kind: 'sequenced', asOfSeq: 1, values: { title: '其他会话' } },
+    })
+    const response = await fetch(url(second.gateway, '/v1/workspaces/ws-other/archive-all-sessions'), {
+      method: 'POST', headers,
+    })
+    assert.equal(response.status, 409)
+    assert.equal((await response.json()).error.code, 'workspace/sessions-active')
+    assert.deepEqual(second.gateway.workspaceLists().archivedSessionIds, [])
+  } finally {
+    await second.gateway.stop()
+    await rm(second.temp, { recursive: true, force: true })
+  }
+})
+
+test('archive-manager backed routes report a clear 503 when its methods are unavailable', async () => {
+  const { gateway, temp, workspaces } = await setup({ disableArchiveManager: true })
+  try {
+    const headers = await pairHeaders(gateway)
+    const otherPath = path.join(temp, 'other')
+    workspaces.push({
+      id: 'ws-other', title: '其他', path: otherPath, sessionIds: [],
+      async setTitle(title) { this.title = title },
+    })
+    const archive = await fetch(url(gateway, '/v1/workspaces/ws-other/archive'), { method: 'POST', headers })
+    assert.equal(archive.status, 503)
+    assert.equal((await archive.json()).error.code, 'workspaces/archive-unavailable')
+    const remove = await fetch(url(gateway, '/v1/sessions/session-existing/delete'), { method: 'POST', headers })
+    assert.equal(remove.status, 503)
+    assert.equal((await remove.json()).error.code, 'sessions/delete-unavailable')
+  } finally {
+    await gateway.stop()
+    await rm(temp, { recursive: true, force: true })
+  }
+})
+test('gateway rejects prompts on archived sessions and fails closed on archive metadata errors', async () => {
+  const first = await setup({ archivedSessionIds: ['session-existing'] })
+  try {
+    const headers = await pairHeaders(first.gateway)
+    const response = await fetch(url(first.gateway, '/v1/sessions/session-existing/prompts'), {
+      method: 'POST',
+      headers: { ...headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ requestId: 'request-archived', text: 'hello', images: [] }),
+    })
+    assert.equal(response.status, 409)
+    assert.equal((await response.json()).error.code, 'sessions/archived-readonly')
+    assert.equal(first.calls.prompt.length, 0)
+  } finally {
+    await first.gateway.stop()
+    await rm(first.temp, { recursive: true, force: true })
+  }
+
+  const second = await setup()
+  try {
+    const headers = await pairHeaders(second.gateway)
+    second.gateway.ctx.workspaceRegistry.archivedWorkspacesReadOnly = async () => {
+      throw new Error('archive metadata unavailable')
+    }
+    const response = await fetch(url(second.gateway, '/v1/bootstrap'), { headers })
+    assert.equal(response.status, 503)
+    assert.equal((await response.json()).error.code, 'workspaces/archive-state-unavailable')
+  } finally {
+    await second.gateway.stop()
+    await rm(second.temp, { recursive: true, force: true })
   }
 })
