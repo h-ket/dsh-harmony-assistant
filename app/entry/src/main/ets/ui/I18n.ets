@@ -249,7 +249,19 @@ const EXTRA_STRINGS: LocaleTables = {
     "The title is invalid.": "タイトルが無効です。",
     "Archived conversations are read-only. Unarchive before continuing.": "アーカイブ済みの会話は読み取り専用です。続行する前にアーカイブを解除してください。",
     "Operation failed. Please try again.": "操作に失敗しました。もう一度お試しください。",
-    "This conversation is archived. Unarchive it to open it.": "アーカイブされた会話は、アーカイブを解除すると開けます。"
+    "This conversation is archived. Unarchive it to open it.": "アーカイブされた会話は、アーカイブを解除すると開けます。",
+    "Enter a directory path on your computer": "コンピューター上のディレクトリパスを入力してください",
+    "This DSH version cannot add workspaces.": "このバージョンの DSH ではワークスペースを追加できません。",
+    "Could not add the workspace. Check that the directory exists and is accessible.": "ワークスペースを追加できませんでした。ディレクトリが存在し、アクセスできることを確認してください。",
+    "This directory is already a workspace": "このディレクトリは既にワークスペースです",
+    "Workspace added": "ワークスペースを追加しました",
+    "Click to expand or collapse; long press to manage workspace": "タップで展開または折りたたみ、長押しでワークスペースを管理",
+    "Click to expand or collapse": "タップで展開または折りたたみ",
+    "Directory path on your computer": "コンピューター上のディレクトリパス",
+    "Title (optional)": "タイトル（任意）",
+    "The directory must already exist on your computer. Leave the title blank to use the folder name.": "ディレクトリはコンピューター上にすでに存在している必要があります。タイトルを空欄にすると、フォルダー名が使用されます。",
+    "Adding…": "追加中…",
+    "Add": "追加"
   },
   es: {
     " hr ago": " h atrás",
@@ -445,7 +457,19 @@ const EXTRA_STRINGS: LocaleTables = {
     "The title is invalid.": "El título no es válido.",
     "Archived conversations are read-only. Unarchive before continuing.": "Las conversaciones archivadas son de solo lectura. Desarchívalas antes de continuar.",
     "Operation failed. Please try again.": "La operación falló. Inténtalo de nuevo.",
-    "This conversation is archived. Unarchive it to open it.": "La conversación está archivada. Desarchívala para abrirla."
+    "This conversation is archived. Unarchive it to open it.": "La conversación está archivada. Desarchívala para abrirla.",
+    "Enter a directory path on your computer": "Escribe una ruta de directorio en tu computadora",
+    "This DSH version cannot add workspaces.": "Esta versión de DSH no puede añadir espacios de trabajo.",
+    "Could not add the workspace. Check that the directory exists and is accessible.": "No se pudo añadir el espacio de trabajo. Verifica que el directorio exista y sea accesible.",
+    "This directory is already a workspace": "Este directorio ya es un espacio de trabajo",
+    "Workspace added": "Espacio de trabajo añadido",
+    "Click to expand or collapse; long press to manage workspace": "Toca para expandir o contraer; mantén pulsado para gestionar el espacio de trabajo",
+    "Click to expand or collapse": "Toca para expandir o contraer",
+    "Directory path on your computer": "Ruta de directorio en tu computadora",
+    "Title (optional)": "Título (opcional)",
+    "The directory must already exist on your computer. Leave the title blank to use the folder name.": "El directorio debe existir ya en tu computadora. Deja el título en blanco para usar el nombre de la carpeta.",
+    "Adding…": "Añadiendo…",
+    "Add": "Añadir"
   },
   fr: {
     " hr ago": " h",
@@ -641,7 +665,19 @@ const EXTRA_STRINGS: LocaleTables = {
     "The title is invalid.": "Le titre n’est pas valide.",
     "Archived conversations are read-only. Unarchive before continuing.": "Les conversations archivées sont en lecture seule. Désarchivez-les avant de continuer.",
     "Operation failed. Please try again.": "L’opération a échoué. Veuillez réessayer.",
-    "This conversation is archived. Unarchive it to open it.": "Cette conversation est archivée. Désarchivez-la pour l’ouvrir."
+    "This conversation is archived. Unarchive it to open it.": "Cette conversation est archivée. Désarchivez-la pour l’ouvrir.",
+    "Enter a directory path on your computer": "Saisissez le chemin d’un répertoire sur votre ordinateur",
+    "This DSH version cannot add workspaces.": "Cette version de DSH ne permet pas d’ajouter des espaces de travail.",
+    "Could not add the workspace. Check that the directory exists and is accessible.": "Impossible d’ajouter l’espace de travail. Vérifiez que le répertoire existe et est accessible.",
+    "This directory is already a workspace": "Ce répertoire est déjà un espace de travail",
+    "Workspace added": "Espace de travail ajouté",
+    "Click to expand or collapse; long press to manage workspace": "Appuyez pour développer ou réduire ; appuyez longuement pour gérer l’espace de travail",
+    "Click to expand or collapse": "Appuyez pour développer ou réduire",
+    "Directory path on your computer": "Chemin du répertoire sur votre ordinateur",
+    "Title (optional)": "Titre (facultatif)",
+    "The directory must already exist on your computer. Leave the title blank to use the folder name.": "Le répertoire doit déjà exister sur votre ordinateur. Laissez le titre vide pour utiliser le nom du dossier.",
+    "Adding…": "Ajout…",
+    "Add": "Ajouter"
   },
   de: {
     " hr ago": " Std.",
@@ -837,7 +873,19 @@ const EXTRA_STRINGS: LocaleTables = {
     "The title is invalid.": "Der Titel ist ungültig.",
     "Archived conversations are read-only. Unarchive before continuing.": "Archivierte Unterhaltungen sind schreibgeschützt. Vor dem Fortfahren die Archivierung aufheben.",
     "Operation failed. Please try again.": "Vorgang fehlgeschlagen. Bitte erneut versuchen.",
-    "This conversation is archived. Unarchive it to open it.": "Diese Unterhaltung ist archiviert. Hebe die Archivierung auf, um sie zu öffnen."
+    "This conversation is archived. Unarchive it to open it.": "Diese Unterhaltung ist archiviert. Hebe die Archivierung auf, um sie zu öffnen.",
+    "Enter a directory path on your computer": "Gib einen Verzeichnispfad auf deinem Computer ein",
+    "This DSH version cannot add workspaces.": "Diese DSH-Version kann keine Arbeitsbereiche hinzufügen.",
+    "Could not add the workspace. Check that the directory exists and is accessible.": "Der Arbeitsbereich konnte nicht hinzugefügt werden. Prüfe, ob das Verzeichnis existiert und zugänglich ist.",
+    "This directory is already a workspace": "Dieses Verzeichnis ist bereits ein Arbeitsbereich",
+    "Workspace added": "Arbeitsbereich hinzugefügt",
+    "Click to expand or collapse; long press to manage workspace": "Zum Ein- oder Ausklappen tippen; zum Verwalten des Arbeitsbereichs lange drücken",
+    "Click to expand or collapse": "Zum Ein- oder Ausklappen tippen",
+    "Directory path on your computer": "Verzeichnispfad auf deinem Computer",
+    "Title (optional)": "Titel (optional)",
+    "The directory must already exist on your computer. Leave the title blank to use the folder name.": "Das Verzeichnis muss bereits auf deinem Computer existieren. Lass den Titel leer, um den Ordnernamen zu verwenden.",
+    "Adding…": "Wird hinzugefügt…",
+    "Add": "Hinzufügen"
   },
   ru: {
     " hr ago": " ч назад",
@@ -1033,7 +1081,19 @@ const EXTRA_STRINGS: LocaleTables = {
     "The title is invalid.": "Недопустимое название.",
     "Archived conversations are read-only. Unarchive before continuing.": "Архивные диалоги доступны только для чтения. Разархивируйте их, чтобы продолжить.",
     "Operation failed. Please try again.": "Не удалось выполнить операцию. Повторите попытку.",
-    "This conversation is archived. Unarchive it to open it.": "Диалог архивирован. Разархивируйте его, чтобы открыть."
+    "This conversation is archived. Unarchive it to open it.": "Диалог архивирован. Разархивируйте его, чтобы открыть.",
+    "Enter a directory path on your computer": "Введите путь к каталогу на вашем компьютере",
+    "This DSH version cannot add workspaces.": "Эта версия DSH не позволяет добавлять рабочие области.",
+    "Could not add the workspace. Check that the directory exists and is accessible.": "Не удалось добавить рабочую область. Проверьте, что каталог существует и доступен.",
+    "This directory is already a workspace": "Этот каталог уже является рабочей областью",
+    "Workspace added": "Рабочая область добавлена",
+    "Click to expand or collapse; long press to manage workspace": "Нажмите, чтобы развернуть или свернуть; удерживайте, чтобы управлять рабочей областью",
+    "Click to expand or collapse": "Нажмите, чтобы развернуть или свернуть",
+    "Directory path on your computer": "Путь к каталогу на вашем компьютере",
+    "Title (optional)": "Название (необязательно)",
+    "The directory must already exist on your computer. Leave the title blank to use the folder name.": "Каталог должен уже существовать на вашем компьютере. Оставьте название пустым, чтобы использовать имя папки.",
+    "Adding…": "Добавление…",
+    "Add": "Добавить"
   },
   pt: {
     " hr ago": " h atrás",
@@ -1229,7 +1289,19 @@ const EXTRA_STRINGS: LocaleTables = {
     "The title is invalid.": "O título é inválido.",
     "Archived conversations are read-only. Unarchive before continuing.": "As conversas arquivadas são somente leitura. Desarquive-as antes de continuar.",
     "Operation failed. Please try again.": "A operação falhou. Tente novamente.",
-    "This conversation is archived. Unarchive it to open it.": "Esta conversa está arquivada. Desarquive-a para abri-la."
+    "This conversation is archived. Unarchive it to open it.": "Esta conversa está arquivada. Desarquive-a para abri-la.",
+    "Enter a directory path on your computer": "Digite o caminho de um diretório no seu computador",
+    "This DSH version cannot add workspaces.": "Esta versão do DSH não permite adicionar espaços de trabalho.",
+    "Could not add the workspace. Check that the directory exists and is accessible.": "Não foi possível adicionar o espaço de trabalho. Verifique se o diretório existe e está acessível.",
+    "This directory is already a workspace": "Este diretório já é um espaço de trabalho",
+    "Workspace added": "Espaço de trabalho adicionado",
+    "Click to expand or collapse; long press to manage workspace": "Toque para expandir ou recolher; pressione e segure para gerenciar o espaço de trabalho",
+    "Click to expand or collapse": "Toque para expandir ou recolher",
+    "Directory path on your computer": "Caminho do diretório no seu computador",
+    "Title (optional)": "Título (opcional)",
+    "The directory must already exist on your computer. Leave the title blank to use the folder name.": "O diretório já deve existir no seu computador. Deixe o título em branco para usar o nome da pasta.",
+    "Adding…": "Adicionando…",
+    "Add": "Adicionar"
   }
 }
 

@@ -13,7 +13,7 @@
 ### `GET /v1/health`（无需令牌）
 
 ```json
-{ "ok": true, "service": "dsh-harmony-assistant-gateway", "protocol": 1, "version": "0.3.0-alpha.2" }
+{ "ok": true, "service": "dsh-harmony-assistant-gateway", "protocol": 1, "version": "0.4.0-alpha.1" }
 ```
 
 ### `POST /v1/pair`（无需令牌）
@@ -28,7 +28,7 @@
   "protocol": 1,
   "token": "<只返回一次的随机设备令牌>",
   "device": { "id": "...", "name": "MatePad", "createdAt": 0 },
-  "server": { "name": "DSH", "version": "0.3.0-alpha.2" },
+  "server": { "name": "DSH", "version": "0.4.0-alpha.1" },
   "defaultWorkspaceId": "<移动对话工作区 id>"
 }
 ```
@@ -51,7 +51,7 @@
 {
   "ok": true,
   "protocol": 1,
-  "gateway": { "version": "0.3.0-alpha.2", "startedAt": 0 },
+  "gateway": { "version": "0.4.0-alpha.1", "startedAt": 0 },
   "device": { "id": "...", "name": "MatePad" },
   "defaultWorkspaceId": "ws-mobile",
   "workspaces": [
@@ -151,6 +151,26 @@ Archive Manager 1.12.2+ 时由其兼容 overlay 接管清理。它清理由 DSH 
 所有工作区动作都直接委托 DSH 注册表；成功响应均含 `ok: true`。`id` 不存在时返回 404
 `workspace/not-found`。默认的“移动对话”工作区可重命名，但归档与删除返回 409
 `workspace/default-protected`，保护 App 的新对话默认落点。
+
+#### `POST /v1/workspaces`
+
+添加一个电脑上的目录为 DSH 工作区。请求：
+
+```json
+{ "path": "C:\\Users\\me\\projects\\notes", "title": "笔记" }
+```
+
+- `path` 是电脑上已存在的目录绝对路径（Gateway 不创建目录、不直接写文件系统）；去掉
+  首尾空白后为空返回 400 `workspaces/path-required`；
+- `title` 可省略或为空；省略/空白时由 DSH `workspaceRegistry.create()` 取目录最后一段，
+  非空时调用 `create(path, title)`；若该默认环境目录已有工作区，DSH 返回已有工作区，
+  网关响应 `created: false`，不会重复创建或改标题；
+- 无效/不可访问目录返回 400 `workspaces/create-failed`；DSH 缺少 create 能力返回 503
+  `workspaces/create-unavailable`。
+
+成功返回 `{ "ok": true, "created": true, "workspaceId": "...", "title": "...", "path": "..." }`。
+该工作区由 DSH 注册，所以电脑 DSH 与 App 下一次刷新都会出现它。App 目前只提供手工输入
+电脑绝对路径，不调用远程目录选择器。
 
 #### `POST /v1/workspaces/:id/rename`
 
@@ -346,6 +366,8 @@ no-op。DSH 0.4 起工作区可以同名（`workspace/name-conflict` 已移除�
 | 503 | `sessions/delete-unavailable` | 当前 DSH 不支持 `deleteSession` |
 | 503 | `workspaces/archive-unavailable` | 未启用 Archive Manager overlay |
 | 503 | `workspaces/archive-all-unavailable` | 当前 DSH 注册表不支持归档全部会话 |
+| 400 | `workspaces/path-required` / `workspaces/create-failed` | 添加工作区缺少路径，或目录不存在/不可访问 |
+| 503 | `workspaces/create-unavailable` / `workspaces/archive-state-unavailable` | DSH 不支持创建 / 无法读取归档工作区状态（失败关闭） |
 | 413 | `gateway/body-too-large` | 请求体超过 64 MiB |
 | 429 | `gateway/rate-limited` | 配对失败次数过多 |
 | 400 | `preferences/bad-*` / `preferences/one-field` / `preferences/unknown-field` | 偏好请求不合法 |
@@ -362,9 +384,10 @@ no-op。DSH 0.4 起工作区可以同名（`workspace/name-conflict` 已移除�
   并重新同步会话，原有打开、发送和流式路径不受影响；
 - v0.3.0-alpha.1 新增会话重命名/删除与工作区重命名/归档/删除路由；旧网关返回 404 时
   App 显示错误并保持原状，不影响既有会话流与偏好路径；
-- v0.3.0-alpha.2 网关要求 DSH `^0.4.0-rc.1`：使用工作区默认环境目录与按 id 的会话
+- v0.3.0-alpha.2 起网关要求 DSH `^0.4.0-rc.1`：使用工作区默认环境目录与按 id 的会话
   记账；工作区标题允许重复。原有路由与响应字段保持兼容，旧 DSH 0.3 需要继续使用
-  网关 `0.3.0-alpha.1`。
+  网关 `0.3.0-alpha.1`。v0.4.0-alpha.1 增加 `POST /v1/workspaces`（采用 `workspaceRegistry.create`）
+  与工作区文件夹展开/缩进 UI；旧网关没有该路由时 App 只提示操作失败，不影响既有会话。
 - `sessions[].workspaceId == ""` 是 v0.3.0-alpha.1 的未分组会话表示；旧客户端可忽略该
   新状态，不认识的字段仍按既有兼容承诺忽略；
 - 协议版本不匹配时 App 应当提示升级，而不是继续发送不理解的请求（当前首版 UI 假定 v1）。

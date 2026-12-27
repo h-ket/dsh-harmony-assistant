@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { HarmonyGateway } from '../src/gateway.js'
@@ -167,9 +168,22 @@ async function setup(options = {}) {
       },
     },
     async create(dir, title) {
-      assert.equal(dir, mobilePath)
-      workspace.title = title
-      return workspace
+      if (dir === mobilePath) {
+        workspace.title = title
+        return workspace
+      }
+      const existing = workspaces.find(item => item.path === dir)
+      if (existing) return existing
+      if (!existsSync(dir)) throw new Error('path is not a directory')
+      const created = {
+        id: 'ws-created-' + String(workspaces.length + 1),
+        title: title || path.basename(dir),
+        path: dir,
+        sessionIds: [],
+        async setTitle(next) { this.title = next },
+      }
+      workspaces.unshift(created)
+      return created
     },
     async delete(workspaceId) {
       const index = workspaces.findIndex(item => item.id === workspaceId)
@@ -1031,5 +1045,52 @@ test('gateway rejects prompts on archived sessions and fails closed on archive m
   } finally {
     await second.gateway.stop()
     await rm(second.temp, { recursive: true, force: true })
+  }
+})
+
+test('gateway adds an existing directory as a DSH workspace and reports duplicates', async () => {
+  const { gateway, temp, workspaces } = await setup()
+  try {
+    const headers = await pairHeaders(gateway)
+    const directory = path.join(temp, 'notes')
+    await mkdir(directory)
+    const add = async body => {
+      const response = await fetch(url(gateway, '/v1/workspaces'), {
+        method: 'POST',
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+      return { status: response.status, body: await response.json() }
+    }
+    const created = await add({ path: '  ' + directory + '  ' })
+    assert.equal(created.status, 200)
+    assert.equal(created.body.created, true)
+    assert.equal(created.body.title, 'notes')
+    assert.equal(created.body.path, directory)
+    assert.ok(workspaces.some(workspace => workspace.id === created.body.workspaceId))
+
+    const duplicate = await add({ path: directory, title: 'Another title' })
+    assert.equal(duplicate.status, 200)
+    assert.equal(duplicate.body.created, false)
+    assert.equal(duplicate.body.workspaceId, created.body.workspaceId)
+    assert.equal(duplicate.body.title, 'notes')
+
+    const titledDir = path.join(temp, 'titled')
+    await mkdir(titledDir)
+    const titled = await add({ path: titledDir, title: '  项目笔记  ' })
+    assert.equal(titled.status, 200)
+    assert.equal(titled.body.created, true)
+    assert.equal(titled.body.title, '项目笔记')
+
+    const bootstrap = await (await fetch(url(gateway, '/v1/bootstrap'), { headers })).json()
+    assert.equal(bootstrap.workspaces.find(workspace => workspace.id === created.body.workspaceId).path, directory)
+
+    assert.equal((await add({ path: '   ' })).status, 400)
+    const missing = await add({ path: path.join(temp, 'missing') })
+    assert.equal(missing.status, 400)
+    assert.equal(missing.body.error.code, 'workspaces/create-failed')
+  } finally {
+    await gateway.stop()
+    await rm(temp, { recursive: true, force: true })
   }
 })

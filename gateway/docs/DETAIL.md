@@ -7,6 +7,8 @@
 
 - 一次性配对码换取设备令牌，令牌只以 SHA-256 摘要保存在电脑上；
 - 列出 DSH 工作区，并可为指定工作区新建会话；
+- 按电脑上已存在的目录添加 DSH 工作区（`POST /v1/workspaces` → `workspaceRegistry.create`，
+  可选标题，标题留空时由 DSH 取目录名；重复目录返回已有工作区）；
 - 返回工作区父子关系，以及 DSH `workspaceRegistry` 中权威的归档/置顶会话 id，
   供 App 的 Workspace Tree、Filter sessions 和置顶排序使用；
 - 提供白名单批量操作 `POST /v1/sessions/actions`（`pin` / `unpin` / `archive` / `unarchive`），
@@ -35,7 +37,7 @@
 
 ## DSH 版本
 
-- 网关 `0.3.0-alpha.2` 声明 `engines.dsh: ^0.4.0-rc.1`，在 DSH `0.4.0-rc.1` 上实测加载；
+- 网关 `0.4.0-alpha.1` 声明 `engines.dsh: ^0.4.0-rc.1`，在 DSH `0.4.0-rc.1` 上实测加载；
 - 工作区目录读取默认环境主目录，会话归属只按 `workspace.sessionIds` 记账，工作区标题
   允许重复（DSH 0.4 语义）；
 - 永久删除会话使用 DSH 0.4 核心的 `workspaceRegistry.deleteSession`（安装

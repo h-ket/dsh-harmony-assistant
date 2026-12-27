@@ -119,6 +119,15 @@ export interface WorkspaceMutationResponse {
   error?: ApiError
 }
 
+export interface WorkspaceCreateResponse {
+  ok?: boolean
+  created?: boolean
+  workspaceId?: string
+  title?: string
+  path?: string
+  error?: ApiError
+}
+
 export interface DeviceListResponse {
   ok?: boolean
   currentDeviceId?: string

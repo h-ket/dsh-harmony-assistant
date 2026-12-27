@@ -20,8 +20,8 @@
 [v0.2.0-alpha.1](verification-v0.2.0-alpha.1.md) 与
 [v0.1.0](verification-v0.1.0.md)。
 
-网关 `0.3.0-alpha.2` 的 DSH 0.4 适配与实测记录见
-[gateway-dsh-0.4.md](../gateway/docs/gateway-dsh-0.4.md)。App 仍为 `0.3.0-alpha.1`。
+当前 App / 网关为 `0.4.0-alpha.1`。DSH 0.4 的适配过程与实测记录见
+[gateway-dsh-0.4.md](../gateway/docs/gateway-dsh-0.4.md)。
 
 ## 网关开发
 

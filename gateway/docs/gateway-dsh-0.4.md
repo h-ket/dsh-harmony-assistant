@@ -1,5 +1,7 @@
 # DSH 0.4 兼容更新：网关 0.3.0-alpha.2
 
+> 这是 DSH 0.4 升级的迁移记录；当前功能版本为 `0.4.0-alpha.1`，已包含本页全部兼容修改。
+
 日期：2026-12-27  
 运行环境：DSH `0.4.0-rc.1`（本机安装目录的 `@deepseek-ai/dsh/package.json` 与 Host
 `Runtime.getVersion` 一致）；App 保持 `0.3.0-alpha.1`，不重新打包 App。

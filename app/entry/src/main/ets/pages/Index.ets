@@ -120,6 +120,7 @@ struct Index {
   @State sessionGroupMode: string = 'workspace'
   @State sessionSortMode: string = 'updated'
   @State sessionFilterMode: string = 'hideArchived'
+  @State collapsedWorkspaceKeys: string[] = []
   @State manualSessionOrder: string[] = []
   @State archivedSessionIds: string[] = []
   @State pinnedSessionIds: string[] = []
@@ -134,6 +135,11 @@ struct Index {
   @State pendingRevokeDeviceId: string = ''
   @State pendingRevokeName: string = ''
   @State showRevokeConfirm: boolean = false
+  @State showAddWorkspace: boolean = false
+  @State workspacePathDraft: string = ''
+  @State workspaceTitleDraft: string = ''
+  @State workspaceAddError: string = ''
+  @State workspaceAddBusy: boolean = false
 
   private store: LocalStore = new LocalStore()
   private client: GatewayClient | null = null
@@ -610,6 +616,22 @@ struct Index {
       if (savedFilterMode === 'hideArchived' || savedFilterMode === 'showArchived' ||
         savedFilterMode === 'onlyArchived') {
         this.sessionFilterMode = savedFilterMode
+      }
+      const savedCollapsed: string = await this.store.getString('collapsedWorkspaceKeys', '')
+      if (savedCollapsed.length > 0) {
+        try {
+          const parsed: string[] = JSON.parse(savedCollapsed) as string[]
+          const keys: string[] = []
+          if (Array.isArray(parsed)) {
+            for (let i: number = 0; i < parsed.length; i++) {
+              if (typeof parsed[i] === 'string' && parsed[i].length > 0 && keys.indexOf(parsed[i]) < 0) {
+                keys.push(parsed[i])
+              }
+            }
+          }
+          this.collapsedWorkspaceKeys = keys
+        } catch (e) {
+        }
       }
       const savedManualOrder: string = await this.store.getString('sessionManualOrder', '')
       if (savedManualOrder.length > 0) {
@@ -1910,6 +1932,22 @@ struct Index {
     return loose
   }
 
+  private isWorkspaceGroupExpanded(key: string): boolean {
+    return this.collapsedWorkspaceKeys.indexOf(key) < 0
+  }
+
+  private toggleWorkspaceGroup(key: string): void {
+    const next: string[] = this.collapsedWorkspaceKeys.slice()
+    const index: number = next.indexOf(key)
+    if (index >= 0) {
+      next.splice(index, 1)
+    } else {
+      next.push(key)
+    }
+    this.collapsedWorkspaceKeys = next
+    this.store.setString('collapsedWorkspaceKeys', JSON.stringify(next))
+  }
+
   private workspaceParentId(workspace: WorkspaceInfo): string {
     const parentId: string = workspace.parentId ? workspace.parentId : ''
     if (parentId.length === 0) {
@@ -1932,12 +1970,15 @@ struct Index {
       }
       visited.push(workspace.id)
       rows.push(this.workspaceListRow(workspace, depth))
-      this.appendTreeRows(rows, workspace.id, depth + 1, sorted, visited)
+      if (!this.isWorkspaceGroupExpanded(workspace.id)) {
+        continue
+      }
       for (let j: number = 0; j < sorted.length; j++) {
         if (sorted[j].workspaceId === workspace.id) {
-          rows.push(this.sessionListRow(sorted[j], depth))
+          rows.push(this.sessionListRow(sorted[j], depth + 1))
         }
       }
+      this.appendTreeRows(rows, workspace.id, depth + 1, sorted, visited)
     }
   }
 
@@ -1959,7 +2000,7 @@ struct Index {
       const sortedMatches: SessionInfo[] = this.sortSessions(matched, this.sessionSortMode)
       const searchRows: SessionListRow[] = []
       for (let i: number = 0; i < sortedMatches.length; i++) {
-        searchRows.push(this.sessionListRow(sortedMatches[i], 0))
+        searchRows.push(this.sessionListRow(sortedMatches[i], 1))
       }
       return searchRows
     }
@@ -1967,7 +2008,7 @@ struct Index {
     const rows: SessionListRow[] = []
     if (this.sessionGroupMode === 'flat') {
       for (let i: number = 0; i < sorted.length; i++) {
-        rows.push(this.sessionListRow(sorted[i], 0))
+        rows.push(this.sessionListRow(sorted[i], 1))
       }
       return rows
     }
@@ -1976,8 +2017,10 @@ struct Index {
       const loose: SessionInfo[] = this.looseSessions(sorted)
       if (loose.length > 0) {
         rows.push(this.ungroupedListRow(0))
-        for (let i: number = 0; i < loose.length; i++) {
-          rows.push(this.sessionListRow(loose[i], 0))
+        if (this.isWorkspaceGroupExpanded('ungrouped')) {
+          for (let i: number = 0; i < loose.length; i++) {
+            rows.push(this.sessionListRow(loose[i], 1))
+          }
         }
       }
       return rows
@@ -1991,18 +2034,30 @@ struct Index {
         }
       }
       rows.push(this.workspaceListRow(workspace, 0))
-      for (let j: number = 0; j < own.length; j++) {
-        rows.push(this.sessionListRow(own[j], 0))
+      if (this.isWorkspaceGroupExpanded(workspace.id)) {
+        for (let j: number = 0; j < own.length; j++) {
+          rows.push(this.sessionListRow(own[j], 1))
+        }
       }
     }
     const loose: SessionInfo[] = this.looseSessions(sorted)
     if (loose.length > 0) {
       rows.push(this.ungroupedListRow(0))
-      for (let i: number = 0; i < loose.length; i++) {
-        rows.push(this.sessionListRow(loose[i], 0))
+      if (this.isWorkspaceGroupExpanded('ungrouped')) {
+        for (let i: number = 0; i < loose.length; i++) {
+          rows.push(this.sessionListRow(loose[i], 1))
+        }
       }
     }
     return rows
+  }
+
+  private sessionListKey(row: SessionListRow): string {
+    if (row.kind === 'session') {
+      return row.key + ':' + this.sessionGroupMode
+    }
+    return row.key + ':' + this.sessionGroupMode + ':' +
+      (this.isWorkspaceGroupExpanded(row.key) ? '1' : '0')
   }
 
   private viewOptionSelected(kind: string, value: string): boolean {
@@ -2370,6 +2425,16 @@ struct Index {
       return this.t('无法确认工作区的归档状态，请刷新后重试',
         'The workspace archive state is unavailable. Refresh and try again.')
     }
+    if (error.code === 'workspaces/path-required') {
+      return this.t('请输入电脑上的目录路径', 'Enter a directory path on your computer')
+    }
+    if (error.code === 'workspaces/create-unavailable') {
+      return this.t('当前 DSH 不支持添加工作区', 'This DSH version cannot add workspaces.')
+    }
+    if (error.code === 'workspaces/create-failed') {
+      return this.t('无法添加工作区，请确认目录存在且可访问',
+        'Could not add the workspace. Check that the directory exists and is accessible.')
+    }
     if (error.code === 'workspace/name-conflict') {
       return this.t('已有同名工作区', 'A workspace with this name already exists.')
     }
@@ -2626,6 +2691,74 @@ struct Index {
         }
       }
     }, 120)
+  }
+
+  private openAddWorkspaceDialog(): void {
+    this.closeRowMenu()
+    this.clearRowLongPress()
+    this.workspacePathDraft = ''
+    this.workspaceTitleDraft = ''
+    this.workspaceAddError = ''
+    this.workspaceAddBusy = false
+    this.showAddWorkspace = true
+    setTimeout(() => {
+      if (this.showAddWorkspace) {
+        try {
+          this.getUIContext().getFocusController().requestFocus('workspace-path-input')
+        } catch (e) {
+        }
+      }
+    }, 120)
+  }
+
+  private closeAddWorkspaceDialog(): void {
+    if (this.workspaceAddBusy) {
+      return
+    }
+    this.showAddWorkspace = false
+    this.workspacePathDraft = ''
+    this.workspaceTitleDraft = ''
+    this.workspaceAddError = ''
+    try {
+      this.getUIContext().getFocusController().clearFocus()
+    } catch (e) {
+    }
+  }
+
+  private async submitAddWorkspace(): Promise<void> {
+    if (this.workspaceAddBusy || this.client === null) {
+      return
+    }
+    const directory: string = this.workspacePathDraft.trim()
+    if (directory.length === 0) {
+      this.workspaceAddError = this.t('请输入电脑上的目录路径',
+        'Enter a directory path on your computer')
+      return
+    }
+    const title: string = this.workspaceTitleDraft.trim()
+    this.workspaceAddBusy = true
+    this.workspaceAddError = ''
+    try {
+      const result = await this.client.createWorkspace(directory, title)
+      this.workspaceAddBusy = false
+      this.showAddWorkspace = false
+      this.workspacePathDraft = ''
+      this.workspaceTitleDraft = ''
+      try {
+        this.getUIContext().getFocusController().clearFocus()
+      } catch (e) {
+      }
+      await this.refreshBootstrap(false)
+      promptAction.showToast({
+        message: result.created === false
+          ? this.t('该目录已经是工作区', 'This directory is already a workspace')
+          : this.t('已添加工作区', 'Workspace added'),
+        duration: 1800
+      })
+    } catch (e) {
+      this.workspaceAddBusy = false
+      this.workspaceAddError = this.gatewayErrorMessage(e as Error)
+    }
   }
 
   private closeRenameDialog(): void {
@@ -2927,6 +3060,9 @@ struct Index {
       if (this.confirmKind.length > 0) {
         this.ActionConfirmDialog()
       }
+      if (this.showAddWorkspace) {
+        this.AddWorkspaceDialog()
+      }
     }
     .width('100%')
     .height('100%')
@@ -3174,14 +3310,17 @@ struct Index {
           .fontWeight(FontWeight.Bold)
           .fontColor(this.pal().text)
           .maxLines(1)
-        Stack({ alignContent: Alignment.Center }) {
-          this.AppIcon('folder_plus', 17, 'secondary')
-        }
-        .width(28)
-        .height(32)
-        .margin({ left: 2 })
-        .accessibilityLevel('no')
         Blank()
+        Stack({ alignContent: Alignment.Center }) {
+          this.AppIcon('folder_plus', 18, 'secondary')
+        }
+        .width(36)
+        .height(36)
+        .borderRadius(18)
+        .accessibilityText(this.t('添加工作区', 'Add workspace'))
+        .onClick(() => {
+          this.openAddWorkspaceDialog()
+        })
         Stack({ alignContent: Alignment.Center }) {
           this.AppIcon('search', 20, 'secondary')
         }
@@ -3201,7 +3340,7 @@ struct Index {
           this.showViewOptions = true
         })
         Stack({ alignContent: Alignment.Center }) {
-          this.AppIcon('multi_select', 20, 'secondary')
+          this.AppIcon('edit', 19, 'secondary')
         }
         .width(36)
         .height(36)
@@ -3229,11 +3368,13 @@ struct Index {
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .layoutWeight(1)
-        Text(this.t('退出编辑', 'Done'))
-          .fontSize(this.fs(14))
-          .fontWeight(FontWeight.Medium)
-          .fontColor(this.pal().accent)
-          .padding({ left: 12, right: 8, top: 8, bottom: 8 })
+        Stack({ alignContent: Alignment.Center }) {
+          this.AppIcon('close', 18, 'accent')
+        }
+          .width(36)
+          .height(36)
+          .borderRadius(18)
+          .accessibilityText(this.t('退出编辑', 'Done'))
           .onClick(() => {
             this.endEditMode()
           })
@@ -3392,14 +3533,14 @@ struct Index {
   SidebarGroupRow(row: SessionListRow) {
     Row() {
       Stack({ alignContent: Alignment.Center }) {
-        this.AppIcon('folder', 16, 'secondary')
+        this.AppIcon(this.isWorkspaceGroupExpanded(row.key) ? 'folder_fill' : 'folder', 17, 'secondary')
       }
-      .width(24)
+      .width(20)
       .height(28)
       Text(this.workspaceTitleForRow(row))
-        .fontSize(this.fs(12))
+        .fontSize(this.fs(13))
         .fontWeight(FontWeight.Medium)
-        .fontColor(this.pal().textMuted)
+        .fontColor(this.pal().textSecondary)
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .layoutWeight(1)
@@ -3436,10 +3577,11 @@ struct Index {
       }
     }
     .width('100%')
-    .padding({ left: 10 + row.depth * 14, right: 8, top: 10, bottom: 4 })
+    .padding({ left: 10 + row.depth * 18, right: 8, top: 10, bottom: 4 })
     .alignItems(VerticalAlign.Center)
     .accessibilityDescription(row.kind === 'workspace'
-      ? this.t('长按可管理工作区', 'Long press to manage workspace') : '')
+      ? this.t('点击展开或收起，长按管理工作区', 'Click to expand or collapse; long press to manage workspace')
+      : this.t('点击展开或收起', 'Click to expand or collapse'))
     .onTouch((event: TouchEvent) => {
       if (row.kind !== 'workspace') {
         return
@@ -3456,11 +3598,26 @@ struct Index {
         this.clearRowLongPress()
       }
     })
+    .onClick(() => {
+      if (this.consumeLongPressClick(row)) {
+        return
+      }
+      this.toggleWorkspaceGroup(row.key)
+    })
   }
 
   @Builder
   SidebarSessionRow(row: SessionListRow) {
     Row() {
+      Stack({ alignContent: Alignment.Center }) {
+        if (!this.editMode && this.isSessionRunning(row.sessionId)) {
+          Circle({ width: 7, height: 7 })
+            .fill(this.pal().accent)
+        }
+      }
+      .width(18)
+      .height(28)
+
       Stack({ alignContent: Alignment.Center }) {
         if (this.sessionSelected(row.sessionId)) {
           this.AppIcon('check_circle', 20, 'accent')
@@ -3477,17 +3634,9 @@ struct Index {
       .accessibilityLevel('no')
       .animation({ duration: 240, curve: Curve.EaseOut })
 
-      if (!this.editMode) {
-        if (this.isSessionPinned(row.sessionId)) {
-          this.AppIcon('pin_fill', 13, 'secondary')
-        }
-        if (this.isSessionRunning(row.sessionId)) {
-          Circle({ width: 7, height: 7 })
-            .fill(this.pal().accent)
-            .margin({ left: this.isSessionPinned(row.sessionId) ? 6 : 0, right: 6 })
-        } else if (this.isSessionPinned(row.sessionId)) {
-          Blank().width(6)
-        }
+      if (!this.editMode && this.isSessionPinned(row.sessionId)) {
+        this.AppIcon('pin_fill', 13, 'secondary')
+        Blank().width(6)
       }
 
       Text(this.sessionTitleForRow(row.sessionId, row.title))
@@ -3559,7 +3708,7 @@ struct Index {
       })
     }
     .width('100%')
-    .padding({ left: 10 + row.depth * 14, right: 6, top: 8, bottom: 8 })
+    .padding({ left: 10 + row.depth * 18, right: 6, top: 8, bottom: 8 })
     .alignItems(VerticalAlign.Center)
     .borderRadius(14)
     .backgroundColor(this.editMode ? (this.sessionSelected(row.sessionId) ?
@@ -3653,7 +3802,7 @@ struct Index {
                   this.SidebarSessionRow(row)
                 }
               }
-            }, (row: SessionListRow): string => row.key + ':' + this.sessionGroupMode)
+            }, (row: SessionListRow): string => this.sessionListKey(row))
               .onMove(
                 (from: number, to: number): void => {
                   this.handleManualDrag(from, to)
@@ -3679,7 +3828,7 @@ struct Index {
                   this.SidebarSessionRow(row)
                 }
               }
-            }, (row: SessionListRow): string => row.key + ':' + this.sessionGroupMode)
+            }, (row: SessionListRow): string => this.sessionListKey(row))
           }
         }
         .width('100%')
@@ -4515,7 +4664,7 @@ struct Index {
         (this.online ? this.t('在线', 'Online') : this.t('离线', 'Offline'))
     }
     if (kind === 'version') {
-      return '0.3.0-alpha.1'
+      return '0.4.0-alpha.1'
     }
     return ''
   }
@@ -5237,6 +5386,126 @@ struct Index {
       .width('86%')
       .constraintSize({ maxWidth: 380 })
       .padding({ left: 22, right: 22, top: 0, bottom: 0 })
+      .backgroundColor(this.pal().card)
+      .borderRadius(24)
+      .shadow({ radius: 30, color: this.pal().shadow, offsetY: 10 })
+    }
+    .width('100%')
+    .height('100%')
+  }
+
+  @Builder
+  AddWorkspaceDialog() {
+    Stack({ alignContent: Alignment.Top }) {
+      Column()
+        .width('100%')
+        .height('100%')
+        .backgroundColor(this.pal().scrim)
+        .onClick(() => {
+          this.closeAddWorkspaceDialog()
+        })
+      Column() {
+        Text(this.t('添加工作区', 'Add workspace'))
+          .fontSize(this.fs(18))
+          .fontWeight(FontWeight.Medium)
+          .fontColor(this.pal().text)
+          .margin({ top: 20 })
+        TextInput({
+          text: this.workspacePathDraft,
+          placeholder: this.t('电脑上的目录路径', 'Directory path on your computer')
+        })
+          .id('workspace-path-input')
+          .width('100%')
+          .height(46)
+          .margin({ top: 14 })
+          .fontSize(this.fs(15))
+          .fontColor(this.pal().text)
+          .placeholderColor(this.pal().textMuted)
+          .backgroundColor(this.pal().surfaceSoft)
+          .borderRadius(12)
+          .padding({ left: 12, right: 12 })
+          .enterKeyType(EnterKeyType.Next)
+          .onChange((value: string) => {
+            this.workspacePathDraft = value
+            this.workspaceAddError = ''
+          })
+          .onSubmit(() => {
+            try {
+              this.getUIContext().getFocusController().requestFocus('workspace-title-input')
+            } catch (e) {
+            }
+          })
+        TextInput({
+          text: this.workspaceTitleDraft,
+          placeholder: this.t('标题（可选）', 'Title (optional)')
+        })
+          .id('workspace-title-input')
+          .width('100%')
+          .height(46)
+          .margin({ top: 8 })
+          .fontSize(this.fs(15))
+          .fontColor(this.pal().text)
+          .placeholderColor(this.pal().textMuted)
+          .backgroundColor(this.pal().surfaceSoft)
+          .borderRadius(12)
+          .padding({ left: 12, right: 12 })
+          .enterKeyType(EnterKeyType.Done)
+          .onChange((value: string) => {
+            this.workspaceTitleDraft = value
+            this.workspaceAddError = ''
+          })
+          .onSubmit(() => {
+            this.submitAddWorkspace()
+          })
+        Text(this.t('目录需要先在电脑上存在；标题留空时使用文件夹名。',
+          'The directory must already exist on your computer. Leave the title blank to use the folder name.'))
+          .fontSize(this.fs(11))
+          .lineHeight(this.fs(17))
+          .fontColor(this.pal().textMuted)
+          .width('100%')
+          .margin({ top: 8 })
+        if (this.workspaceAddError.length > 0) {
+          Text(this.workspaceAddError)
+            .fontSize(this.fs(12))
+            .lineHeight(this.fs(18))
+            .fontColor(this.pal().danger)
+            .width('100%')
+            .margin({ top: 8 })
+        }
+        Row() {
+          Text(this.t('取消', 'Cancel'))
+            .fontSize(this.fs(15))
+            .fontColor(this.pal().textSecondary)
+            .textAlign(TextAlign.Center)
+            .layoutWeight(1)
+            .height(52)
+            .onClick(() => {
+              this.closeAddWorkspaceDialog()
+            })
+          Column()
+            .width(1)
+            .height(42)
+            .backgroundColor(this.pal().borderSoft)
+          Text(this.workspaceAddBusy ? this.t('添加中…', 'Adding…') : this.t('添加', 'Add'))
+            .fontSize(this.fs(15))
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.workspaceAddBusy ? this.pal().textMuted : this.pal().accent)
+            .textAlign(TextAlign.Center)
+            .layoutWeight(1)
+            .height(52)
+            .onClick(() => {
+              this.submitAddWorkspace()
+            })
+        }
+        .width('100%')
+        .height(52)
+        .margin({ top: 14 })
+        .border({ width: { top: 1 }, color: this.pal().borderSoft })
+      }
+      .width('90%')
+      .constraintSize({ maxWidth: 430 })
+      .margin({ top: 30 })
+      .padding({ left: 20, right: 20, top: 0, bottom: 0 })
       .backgroundColor(this.pal().card)
       .borderRadius(24)
       .shadow({ radius: 30, color: this.pal().shadow, offsetY: 10 })

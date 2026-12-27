@@ -15,6 +15,7 @@ import {
   SessionCreateResponse,
   SessionDeleteResponse,
   SessionRenameResponse,
+  WorkspaceCreateResponse,
   WorkspaceArchiveAllResponse,
   WorkspaceMutationResponse,
   WorkspaceRenameResponse
@@ -62,6 +63,11 @@ interface SessionActionRequest {
 }
 
 interface TitleRequest {
+  title: string
+}
+
+interface AddWorkspaceRequest {
+  path: string
   title: string
 }
 
@@ -228,6 +234,12 @@ export class GatewayClient {
       JSON.stringify(body)
     )
     return JSON.parse(text) as WorkspaceRenameResponse
+  }
+
+  async createWorkspace(path: string, title: string): Promise<WorkspaceCreateResponse> {
+    const body: AddWorkspaceRequest = { path: path, title: title }
+    const text: string = await this.request('/v1/workspaces', http.RequestMethod.POST, JSON.stringify(body))
+    return JSON.parse(text) as WorkspaceCreateResponse
   }
 
   async archiveAllWorkspaceSessions(workspaceId: string): Promise<WorkspaceArchiveAllResponse> {

@@ -328,6 +328,9 @@ export class HarmonyGateway {
     if (parts[1] === 'workspaces' && method === 'GET') {
       return this.sendJson(res, 200, { ok: true, workspaces: await this.listWorkspaces() })
     }
+    if (parts[1] === 'workspaces' && parts.length === 2 && method === 'POST') {
+      return this.handleWorkspaceCreate(req, res)
+    }
     if (parts[1] === 'workspaces' && parts.length === 4 && method === 'POST') {
       const workspaceId = parts[2]
       if (parts[3] === 'rename') return this.handleWorkspaceRename(req, res, workspaceId)
@@ -752,6 +755,37 @@ export class HarmonyGateway {
     }
     // Compatibility shim for test doubles and pre-0.4 snapshots.
     return typeof workspace.path === 'string' ? workspace.path : ''
+  }
+
+  async handleWorkspaceCreate(req, res) {
+    const body = await this.readJson(req)
+    const directory = body && typeof body.path === 'string' ? body.path.trim() : ''
+    if (!directory) {
+      throw new HttpError(400, 'workspaces/path-required', '请输入电脑上的目录路径')
+    }
+    const title = body && typeof body.title === 'string' ? body.title.trim() : ''
+    const registry = this.ctx.workspaceRegistry
+    if (!registry || typeof registry.create !== 'function') {
+      throw new HttpError(503, 'workspaces/create-unavailable', '当前 DSH 不支持添加工作区')
+    }
+    const before = new Set(registry.list().map(workspace => workspace.id))
+    let created
+    try {
+      created = await registry.create(directory, title.length > 0 ? title : undefined)
+    } catch (error) {
+      this.log('warn', 'workspace add failed', error?.message || String(error))
+      throw new HttpError(400, 'workspaces/create-failed', '无法添加工作区，请确认目录存在且可访问')
+    }
+    if (!created || !created.id) {
+      throw new HttpError(400, 'workspaces/create-failed', '无法添加工作区，请确认目录存在且可访问')
+    }
+    return this.sendJson(res, 200, {
+      ok: true,
+      created: !before.has(created.id),
+      workspaceId: created.id,
+      title: created.title,
+      path: this.workspaceMainDirectory(created),
+    })
   }
 
   async handleSessionRename(req, res, sessionId) {
