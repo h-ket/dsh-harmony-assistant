@@ -11,7 +11,9 @@
   供 App 的 Workspace Tree、Filter sessions 和置顶排序使用；
 - 提供白名单批量操作 `POST /v1/sessions/actions`（`pin` / `unpin` / `archive` / `unarchive`），
   仅委托 DSH `workspaceRegistry` 的对应会话方法，成功后返回最新权威归档/置顶集合；
-  拒绝置顶已归档会话、拒绝归档运行中会话（不会强制停止），不提供删除或任意注册表调用；
+  拒绝置顶已归档会话、拒绝归档运行中会话（不会强制停止）；
+- 提供会话重命名/永久删除与工作区重命名/归档/删除等具名管理路由；不暴露任意注册表
+  或方法调用。管理动作分别委托 DSH 核心与 Archive Manager overlay；
 - 向已有会话发送文字和内联图片，复用电脑上 DSH 的模型、工具和会话；
 - 按会话转发流式文字/思考片段、最终消息、工具进度和标题变化；
 - 停止正在运行的一轮回答。
@@ -30,3 +32,15 @@
 - 不把通用设置接口透给移动端；偏好写入只允许语言和外观两个值，并校验 revision；
 - 不代理模型 API Key，模型与工具都在电脑上的 DSH 中运行；
 - 首个版本不包含移动端审批操作，也不含公网穿透。
+
+## DSH 版本
+
+- 网关 `0.3.0-alpha.2` 声明 `engines.dsh: ^0.4.0-rc.1`，在 DSH `0.4.0-rc.1` 上实测加载；
+- 工作区目录读取默认环境主目录，会话归属只按 `workspace.sessionIds` 记账，工作区标题
+  允许重复（DSH 0.4 语义）；
+- 永久删除会话使用 DSH 0.4 核心的 `workspaceRegistry.deleteSession`（安装
+  `@michengai/dsh-archive-manager` 1.12.2 时由兼容 overlay 接管清理）；归档工作区仍
+  依赖 Archive Manager，未启用时返回 503；
+- DSH 0.3 请继续使用网关 `0.3.0-alpha.1`，旧版本不支持此网关声明。
+
+迁移与真实运行验证细节见 [gateway-dsh-0.4.md](gateway-dsh-0.4.md)。

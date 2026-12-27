@@ -35,11 +35,16 @@ DSH Runtime：模型、工具、技能、MCP、内置/插件会话、审批
 - 移动工作区默认 `~/DSH/mobile-chat`，启动时若不存在则创建并调用
   `workspaceRegistry.create(path, '移动对话')` 注册到 DSH。它不是 `.dsh` 的子目录，
   也不会与会话日志/凭据混在同一目录。
-- v0.3 的会话永久删除与工作区归档不重写 DSH 存储：只在
-  `@michengai/dsh-archive-manager` 已启用时调用它挂到 `workspaceRegistry` 上的
-  `deleteSession` / `archiveWorkspace` / `unarchiveWorkspace`，以及读取
-  `archivedWorkspacesReadOnly` 过滤列表。缺少该 overlay 时两个动作返回 503，列表按
-  无归档工作区处理；核心的重命名、归档全部会话、删除工作区仍由 DSH 自己完成。
+- DSH 0.4 起工作区不再持有 `path`，改为拥有一个环境并指向默认目录；网关从
+  `environments.mainDirectory(workspace.defaultEnvironmentId)` 取得目录，会话归属
+  只按 `workspace.sessionIds` 记账，不再用 `cwd` 推断。会话创建和任务按 `workspaceId`
+  关联工作区，工作区允许同名因此不再做标题冲突拦截。
+- v0.3 的会话永久删除与工作区归档不重写 DSH 存储：会话删除在 DSH 0.4 已有核心
+  `workspaceRegistry.deleteSession`；工作区归档调用 `@michengai/dsh-archive-manager`
+  的 overlay（`archiveWorkspace` / `unarchiveWorkspace` / `archivedWorkspacesReadOnly`）。
+  插件 1.12.2 仍兼容并会接管其 `deleteSession` 清理。缺少该 overlay 时工作区归档
+  返回 503，列表按无归档工作区处理；核心的重命名、归档全部会话、删除工作区仍由 DSH
+  自己完成。
 
 ## 手机侧：原生 App
 

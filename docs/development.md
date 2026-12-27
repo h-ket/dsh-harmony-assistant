@@ -1,10 +1,10 @@
 # 开发环境与命令
 
-## 已验证环境（2026-12-25）
+## 已验证环境（2026-12-27）
 
 | 组件 | 版本 / 位置 |
 |---|---|
-| DSH | 0.3.0-rc.5，Desktop profile `desktop` |
+| DSH | 0.4.0-rc.1，Desktop profile `desktop` |
 | Node.js | v26.13.1（系统）；DSH 内置 Electron Node v24.22.3 |
 | DevEco Studio | 26.0.0.865 |
 | HarmonyOS SDK | 26.0.0.105 / API 26 Release |
@@ -19,6 +19,9 @@
 [v0.2.0-alpha.2](verification-v0.2.0-alpha.2.md)、
 [v0.2.0-alpha.1](verification-v0.2.0-alpha.1.md) 与
 [v0.1.0](verification-v0.1.0.md)。
+
+网关 `0.3.0-alpha.2` 的 DSH 0.4 适配与实测记录见
+[gateway-dsh-0.4.md](../gateway/docs/gateway-dsh-0.4.md)。App 仍为 `0.3.0-alpha.1`。
 
 ## 网关开发
 

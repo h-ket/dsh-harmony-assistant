@@ -13,7 +13,7 @@
 ### `GET /v1/health`（无需令牌）
 
 ```json
-{ "ok": true, "service": "dsh-harmony-assistant-gateway", "protocol": 1, "version": "0.3.0-alpha.1" }
+{ "ok": true, "service": "dsh-harmony-assistant-gateway", "protocol": 1, "version": "0.3.0-alpha.2" }
 ```
 
 ### `POST /v1/pair`（无需令牌）
@@ -28,7 +28,7 @@
   "protocol": 1,
   "token": "<只返回一次的随机设备令牌>",
   "device": { "id": "...", "name": "MatePad", "createdAt": 0 },
-  "server": { "name": "DSH", "version": "0.3.0-alpha.1" },
+  "server": { "name": "DSH", "version": "0.3.0-alpha.2" },
   "defaultWorkspaceId": "<移动对话工作区 id>"
 }
 ```
@@ -51,7 +51,7 @@
 {
   "ok": true,
   "protocol": 1,
-  "gateway": { "version": "0.3.0-alpha.1", "startedAt": 0 },
+  "gateway": { "version": "0.3.0-alpha.2", "startedAt": 0 },
   "device": { "id": "...", "name": "MatePad" },
   "defaultWorkspaceId": "ws-mobile",
   "workspaces": [
@@ -65,6 +65,11 @@
   "pinnedSessionIds": []
 }
 ```
+
+`workspaces[].path` 在 DSH 0.4 中读取自工作区默认环境的主目录（`workspaceRegistry.environments.mainDirectory(workspace.defaultEnvironmentId)`），
+而不是旧版的 `Workspace.path`。会话是否属于工作区只看 `workspace.sessionIds` 的记账，
+不再按会话的 `cwd` 推断；没有记账的会话显示为未分组。工作区凭据以 `workspaceId` 为准，
+DSH 0.4 起不同工作区允许同名。
 
 `workspaces` 返回全部已注册工作区（包括暂无会话的工作区），但会排除 DSH Archive Manager
 标记为已归档的工作区；对应工作区的会话也从 `sessions` 排除，而不会变成未分组。
@@ -131,14 +136,14 @@ DSH 核心 `workspaceRegistry.delete` 完成（见下文）。
 
 ### `POST /v1/sessions/:id/delete`
 
-永久删除一个会话，请求体为空或 `{}`。复用 Archive Manager overlay 的
-`workspaceRegistry.deleteSession(sessionId)`：清理由 DSH 管理的直播会话、子代理、
-投影缓存、转录与归档/置顶记账，并通知 DSH 移除该会话；不是只从手机侧隐藏。
+永久删除一个会话，请求体为空或 `{}`。调用
+`workspaceRegistry.deleteSession(sessionId)`：DSH 0.4 起这是核心能力；安装了
+Archive Manager 1.12.2+ 时由其兼容 overlay 接管清理。它清理由 DSH 管理的直播会话、
+子代理、投影缓存、转录与归档/置顶记账，并通知 DSH 移除该会话；不是只从手机侧隐藏。
 成功返回 `{ "ok": true, "deleted": true, "sessionId": "..." }`。
 
 - 运行中的会话返回 409 `workspace/session-active`，不强制停止生成；
-- 未启用 Archive Manager 或缺少 `deleteSession` 时返回 503
-  `sessions/delete-unavailable`，不会自行删除文件；
+- 当前 DSH 缺少 `deleteSession` 时返回 503 `sessions/delete-unavailable`，不会自行删除文件；
 - 目标不可见/不存在返回 404 `sessions/not-found`。
 
 ### 工作区管理
@@ -149,9 +154,10 @@ DSH 核心 `workspaceRegistry.delete` 完成（见下文）。
 
 #### `POST /v1/workspaces/:id/rename`
 
-请求：`{ "title": "新的工作区标题" }`。标题去掉首尾空白后不能为空；与任一其他已注册
-工作区重名返回 409 `workspace/name-conflict`；调用工作区实体的 `setTitle()` 并返回
-`{ "ok": true, "workspaceId": "...", "title": "..." }`。同名视为 no-op。
+请求：`{ "title": "新的工作区标题" }`。标题去掉首尾空白后不能为空；调用工作区实体的
+`setTitle()` 并返回 `{ "ok": true, "workspaceId": "...", "title": "..." }`。同名视为
+no-op。DSH 0.4 起工作区可以同名（`workspace/name-conflict` 已移除），调用方必须始终
+用 `workspaceId` 指定工作区。
 
 #### `POST /v1/workspaces/:id/archive-all-sessions`
 
@@ -331,13 +337,14 @@ DSH 核心 `workspaceRegistry.delete` 完成（见下文）。
 | 404 | `gateway/not-found` / `workspace/not-found` | 路由或工作区不存在 |
 | 400 | `sessions/action-invalid` / `sessions/ids-required` / `sessions/id-invalid` / `sessions/ids-limit` | 会话批量操作参数不合法 |
 | 404 | `sessions/not-found` | 置顶/归档目标会话不存在或不可见 |
-| 409 | `sessions/archived` / `workspace/session-active` | 已归档会话不能置顶；进行中会话不能归档 |
+| 409 | `sessions/archived` / `sessions/archived-readonly` / `workspace/session-active` | 已归档会话不能置顶或继续发送；进行中会话不能归档 |
 | 503 | `sessions/actions-unavailable` | `workspaceRegistry` 不支持对应动作 |
 | 400 | `sessions/title-required` / `workspaces/title-required` / `session/title-invalid` | 会话或工作区标题为空/无效 |
 | 404 | `sessions/not-found` / `workspace/not-found` | 管理目标不存在或不可见 |
-| 409 | `workspace/name-conflict` / `workspace/default-protected` | 工作区重名 / 默认工作区受保护 |
+| 409 | `workspace/default-protected` | 默认工作区受保护 |
 | 409 | `workspace/session-active` / `workspace/sessions-active` | 运行中的会话阻止删除或归档 |
-| 503 | `sessions/delete-unavailable` / `workspaces/archive-unavailable` | 未启用 Archive Manager overlay |
+| 503 | `sessions/delete-unavailable` | 当前 DSH 不支持 `deleteSession` |
+| 503 | `workspaces/archive-unavailable` | 未启用 Archive Manager overlay |
 | 503 | `workspaces/archive-all-unavailable` | 当前 DSH 注册表不支持归档全部会话 |
 | 413 | `gateway/body-too-large` | 请求体超过 64 MiB |
 | 429 | `gateway/rate-limited` | 配对失败次数过多 |
@@ -355,6 +362,9 @@ DSH 核心 `workspaceRegistry.delete` 完成（见下文）。
   并重新同步会话，原有打开、发送和流式路径不受影响；
 - v0.3.0-alpha.1 新增会话重命名/删除与工作区重命名/归档/删除路由；旧网关返回 404 时
   App 显示错误并保持原状，不影响既有会话流与偏好路径；
+- v0.3.0-alpha.2 网关要求 DSH `^0.4.0-rc.1`：使用工作区默认环境目录与按 id 的会话
+  记账；工作区标题允许重复。原有路由与响应字段保持兼容，旧 DSH 0.3 需要继续使用
+  网关 `0.3.0-alpha.1`。
 - `sessions[].workspaceId == ""` 是 v0.3.0-alpha.1 的未分组会话表示；旧客户端可忽略该
   新状态，不认识的字段仍按既有兼容承诺忽略；
 - 协议版本不匹配时 App 应当提示升级，而不是继续发送不理解的请求（当前首版 UI 假定 v1）。

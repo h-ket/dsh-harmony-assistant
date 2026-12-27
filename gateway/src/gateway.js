@@ -147,12 +147,13 @@ export class HarmonyGateway {
       this.config.mobileWorkspacePath,
       this.config.mobileWorkspaceTitle,
     )
+    const mobileDirectory = this.workspaceMainDirectory(mobileWorkspace) || this.config.mobileWorkspacePath
     // The registry keeps an existing title when a workspace was first created
     // from its directory name. Repair that auto-derived default once; an
     // explicitly renamed workspace keeps the user's title.
     if (
       mobileWorkspace.title !== this.config.mobileWorkspaceTitle &&
-      mobileWorkspace.title === path.basename(mobileWorkspace.path)
+      mobileWorkspace.title === path.basename(mobileDirectory)
     ) {
       try {
         await mobileWorkspace.setTitle(this.config.mobileWorkspaceTitle)
@@ -185,7 +186,7 @@ export class HarmonyGateway {
     })
     this.port = this.server.address().port
     this.startedAt = Date.now()
-    this.log('info', `listening on http://${this.config.host}:${this.port}; mobile workspace ${this.defaultWorkspace.id} (${this.defaultWorkspace.path})`)
+    this.log('info', `listening on http://${this.config.host}:${this.port}; mobile workspace ${this.defaultWorkspace.id} (${this.workspaceMainDirectory(this.defaultWorkspace) || mobileDirectory})`)
   }
 
   async stop() {
@@ -632,7 +633,7 @@ export class HarmonyGateway {
     return list.map(workspace => ({
       id: workspace.id,
       title: workspace.title,
-      path: workspace.path,
+      path: this.workspaceMainDirectory(workspace),
       isDefault: workspace.id === this.defaultWorkspace?.id,
       sessionIds: Array.isArray(workspace.sessionIds) ? [...workspace.sessionIds] : [],
       parentId: this.workspaceParentId(workspace, list),
@@ -640,13 +641,13 @@ export class HarmonyGateway {
   }
 
   workspaceParentId(workspace, list) {
-    const target = normalizePath(workspace.path)
+    const target = normalizePath(this.workspaceMainDirectory(workspace))
     if (!target) return undefined
     let parentId
     let parentLength = -1
     for (const candidate of list) {
       if (!candidate || candidate.id === workspace.id) continue
-      const base = normalizePath(candidate.path)
+      const base = normalizePath(this.workspaceMainDirectory(candidate))
       if (!base || base === target) continue
       const prefix = base.endsWith(path.sep) ? base : base + path.sep
       if (target.startsWith(prefix) && base.length > parentLength) {
@@ -674,7 +675,6 @@ export class HarmonyGateway {
     for (const workspace of workspaces) {
       for (const sessionId of workspace.sessionIds || []) bySession.set(sessionId, workspace)
     }
-    const byPath = new Map(workspaces.map(workspace => [normalizePath(workspace.path), workspace]))
     let response
     try {
       response = await this.ctx.sessionController.list({}, new AbortController().signal)
@@ -686,7 +686,7 @@ export class HarmonyGateway {
     for (const summary of response?.items ?? []) {
       if (summary.parentSessionId || summary.origin === 'subagent') continue
       if (summary.blank) continue
-      const workspace = bySession.get(summary.sessionId) || byPath.get(normalizePath(summary.cwd))
+      const workspace = bySession.get(summary.sessionId)
       if (workspace && archivedWorkspaces.has(String(workspace.id))) continue
       const title = titleFromSummary(summary) || this.titleCache.get(summary.sessionId) || '新对话'
       this.titleCache.set(summary.sessionId, title)
@@ -735,6 +735,23 @@ export class HarmonyGateway {
       : undefined
     if (!workspace) throw new HttpError(404, 'workspace/not-found', '工作区不存在')
     return workspace
+  }
+
+  workspaceMainDirectory(workspace) {
+    if (!workspace) return ''
+    const registry = this.ctx.workspaceRegistry
+    const environments = registry && registry.environments
+    if (environments && typeof environments.mainDirectory === 'function' &&
+      workspace.defaultEnvironmentId !== undefined) {
+      try {
+        return environments.mainDirectory(workspace.defaultEnvironmentId)
+      } catch (error) {
+        this.log('error', `could not read directory of workspace ${workspace.id}`, error?.message || String(error))
+        return ''
+      }
+    }
+    // Compatibility shim for test doubles and pre-0.4 snapshots.
+    return typeof workspace.path === 'string' ? workspace.path : ''
   }
 
   async handleSessionRename(req, res, sessionId) {
@@ -796,10 +813,6 @@ export class HarmonyGateway {
     const title = body && typeof body.title === 'string' ? body.title.trim() : ''
     if (!title) throw new HttpError(400, 'workspaces/title-required', '工作区标题不能为空')
     const workspace = this.workspaceFor(workspaceId)
-    const all = this.ctx.workspaceRegistry.list()
-    if (all.some(item => item.id !== workspaceId && item.title === title)) {
-      throw new HttpError(409, 'workspace/name-conflict', '已有同名工作区')
-    }
     if (workspace.title !== title) {
       if (typeof workspace.setTitle !== 'function') {
         throw new HttpError(503, 'workspaces/rename-unavailable', '当前 DSH 不支持重命名工作区')

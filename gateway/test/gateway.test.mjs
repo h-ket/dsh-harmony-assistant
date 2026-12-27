@@ -159,6 +159,13 @@ async function setup(options = {}) {
     get(id) {
       return workspaces.find(item => item.id === id)
     },
+    environments: {
+      mainDirectory(environmentId) {
+        const owner = workspaces.find(item => item.defaultEnvironmentId === environmentId)
+        if (!owner || typeof owner.path !== 'string') throw new Error(`unknown environment ${environmentId}`)
+        return owner.path
+      },
+    },
     async create(dir, title) {
       assert.equal(dir, mobilePath)
       workspace.title = title
@@ -586,9 +593,27 @@ test('bootstrap exposes workspace parent ids and the authoritative archived/pinn
   })
   try {
     const headers = await pairHeaders(gateway)
-    const parent = { id: 'ws-parent', title: 'Parent', path: 'C:\\work', sessionIds: [] }
-    const child = { id: 'ws-child', title: 'Child', path: 'C:\\work\\child', sessionIds: ['session-existing'] }
-    const other = { id: 'ws-other', title: 'Other', path: 'C:\\other', sessionIds: [] }
+    const directories = new Map([
+      ['env-parent', 'C:\\work'],
+      ['env-child', 'C:\\work\\child'],
+      ['env-other', 'C:\\other'],
+    ])
+    gateway.ctx.workspaceRegistry.environments = {
+      mainDirectory(id) {
+        if (!directories.has(id)) throw new Error(`unknown environment ${id}`)
+        return directories.get(id)
+      },
+    }
+    const parent = {
+      id: 'ws-parent', title: 'Parent', defaultEnvironmentId: 'env-parent', sessionIds: [],
+    }
+    const child = {
+      id: 'ws-child', title: 'Child', defaultEnvironmentId: 'env-child',
+      sessionIds: ['session-existing'],
+    }
+    const other = {
+      id: 'ws-other', title: 'Other', defaultEnvironmentId: 'env-other', sessionIds: [],
+    }
     gateway.ctx.workspaceRegistry.list = () => [parent, other, child]
 
     const response = await fetch(url(gateway, '/v1/bootstrap'), { headers })
@@ -598,12 +623,31 @@ test('bootstrap exposes workspace parent ids and the authoritative archived/pinn
     assert.equal(bootstrap.workspaces.find(workspace => workspace.id === 'ws-parent').parentId, undefined)
     assert.equal(bootstrap.workspaces.find(workspace => workspace.id === 'ws-child').parentId, 'ws-parent')
     assert.equal(bootstrap.workspaces.find(workspace => workspace.id === 'ws-other').parentId, undefined)
+    assert.equal(bootstrap.workspaces.find(workspace => workspace.id === 'ws-child').path, 'C:\\work\\child')
     assert.deepEqual(bootstrap.archivedSessionIds, ['session-existing'])
     assert.deepEqual(bootstrap.pinnedSessionIds, ['session-existing'])
 
     const sessions = await (await fetch(url(gateway, '/v1/sessions'), { headers })).json()
     assert.deepEqual(sessions.archivedSessionIds, ['session-existing'])
     assert.deepEqual(sessions.pinnedSessionIds, ['session-existing'])
+  } finally {
+    await gateway.stop()
+    await rm(temp, { recursive: true, force: true })
+  }
+})
+
+test('sessions belong to workspaces only by durable workspace accounting, not by cwd', async () => {
+  const { gateway, temp, workspaces, sessionItems } = await setup()
+  try {
+    const headers = await pairHeaders(gateway)
+    sessionItems.push({
+      sessionId: 'session-by-cwd-only', updatedAt: 700, running: false, blank: false, agentAvailable: true,
+      cwd: workspaces[0].path,
+      projections: { kind: 'sequenced', asOfSeq: 1, values: { title: '未归属目录会话' } },
+    })
+    const bootstrap = await (await fetch(url(gateway, '/v1/bootstrap'), { headers })).json()
+    assert.equal(bootstrap.sessions.find(session => session.id === 'session-existing').workspaceId, 'ws-mobile')
+    assert.equal(bootstrap.sessions.find(session => session.id === 'session-by-cwd-only').workspaceId, '')
   } finally {
     await gateway.stop()
     await rm(temp, { recursive: true, force: true })
@@ -761,7 +805,7 @@ test('session delete calls the archive-manager registry method and rejects runni
   }
 })
 
-test('workspace rename persists through the registry and rejects blank or duplicate titles', async () => {
+test('workspace rename persists through the registry and allows blank-free duplicate titles', async () => {
   const { gateway, temp, workspaces } = await setup()
   try {
     const headers = await pairHeaders(gateway)
@@ -783,7 +827,10 @@ test('workspace rename persists through the registry and rejects blank or duplic
       id: 'ws-other', title: '其他', path: path.join(temp, 'other'), sessionIds: [],
       async setTitle(title) { this.title = title },
     })
-    assert.equal((await rename('ws-other', '我的工作区')).status, 409)
+    const duplicate = await rename('ws-other', '我的工作区')
+    assert.equal(duplicate.status, 200)
+    assert.equal(duplicate.body.title, '我的工作区')
+    assert.equal(workspaces[1].title, '我的工作区')
     assert.equal((await rename('ws-mobile', '  ')).status, 400)
     assert.equal((await rename('ws-missing', '新的')).status, 404)
   } finally {
