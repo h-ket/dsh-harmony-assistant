@@ -420,6 +420,79 @@ no-op。DSH 0.4 起工作区可以同名（`workspace/name-conflict` 已移除�
 - 网关只调用 DSH Host `settings` 服务的 `describe / update / mutate`，并将写入放在
   该服务要求的 HMR 串行事务上下文之外；不直接编辑 DSH 配置或设置文件。
 
+### `GET /v1/model-settings`
+
+模型设置页的只读快照。需要设备令牌。返回可配置提供商的归一化视图、凭据**状态**
+（`configured / writable / source / masked`，绝不包含完整密钥）、模型目录、协议与
+推理等级枚举、重试默认值、辅助模型设置，以及 `channel`：网关模型加密通道的
+`algorithm`、`publicKeySpki`（X.509 SPKI DER 的 Base64）与 `fingerprint`
+（SPKI 的 SHA-256 十六进制）。
+
+```json
+{
+  "ok": true,
+  "writable": true,
+  "channel": {
+    "algorithm": "RSA-OAEP-SHA256+AES-256-GCM",
+    "publicKeySpki": "MIIBIjANBgkq…",
+    "fingerprint": "24df368f…"
+  },
+  "providers": [
+    {
+      "provider": "opencode-go",
+      "displayName": "opencode-go",
+      "adapter": "pi-ai",
+      "configured": true,
+      "removable": true,
+      "editable": true,
+      "credential": { "configured": true, "writable": true, "source": "file", "masked": "oc_sk…" },
+      "models": [{ "id": "m-one", "name": "M One", "input": ["text", "image"] }],
+      "revision": 3
+    }
+  ],
+  "availableProviders": [],
+  "auxiliary": { "available": true, "value": "automatic", "revision": 0, "slots": [] },
+  "catalog": { "available": true, "default": {}, "groups": [], "failures": [] },
+  "revisions": { "llm-pi-ai": 3, "auxiliary-model": 0 },
+  "protocols": ["openai-completions", "openai-responses", "anthropic-messages", "google-generative-ai"],
+  "reasoningLevels": ["off", "minimal", "low", "medium", "high", "xhigh", "max"],
+  "retryableCodes": ["RATE_LIMIT", "TIMEOUT"],
+  "retryDefaults": { "maxRetries": 5, "backoff": { "initialDelayMs": 500, "maxDelayMs": 10000, "jitterRatio": 0.1 } }
+}
+```
+
+### `GET /v1/model-settings/channel`
+
+签发一次性的写入挑战（15 分钟有效，绑定当前设备令牌，单次使用）。响应在
+`channel` 字段基础上多一个 `challenge`。每个写请求都必须携带新的挑战。
+
+### `POST /v1/model-settings/apply`
+
+接受一个密封信封 `{ "envelope": { "algorithm", "wrappedKey", "iv", "ciphertext" } }`。
+信封 = RSA-2048 OAEP-SHA256 包裹的随机 32 字节 AES 密钥 + AES-256-GCM 加密的 JSON
+载荷（认证标签附在密文末尾 16 字节，AAD 为固定协议串
+`dsh-harmony-assistant:model-settings:v1`）。载荷字段：`v: 1`、`challenge` 与下列
+动作之一：
+
+| 动作 | 字段 | 说明 |
+|---|---|---|
+| `credential.set` | `provider`, `value`, `expectedRevision` | 只写凭据；必要时先记下 `apiKeyEnv`。写入后只返回脱敏预览。 |
+| `credential.unset` | `provider`, `expectedRevision` | 删除该提供商的凭据引用。 |
+| `provider.save` | `provider`, `mode: update\|add`, `custom?`, `profile`, `expectedRevision` | 保存端点、模型、重试、自定义协议/名称。 |
+| `provider.remove` | `provider`, `expectedRevision` | 仅移除用户层提供商行。 |
+| `auxiliary.save` | `model: "automatic" \| { provider, model, reasoningEffort? }`, `expectedRevision` | 保存辅助模型选择。 |
+
+成功时返回与 `GET /v1/model-settings` 相同的最新快照。挑战未知、过期或重放返回
+HTTP 409 `model-settings/challenge-stale`；设备不匹配返回 403；信封格式、认证失败
+返回 400；revision 冲突返回 409 `model-settings/conflict`；只读部署返回 503。
+网关不记录、不回显密钥，也不把密钥写入日志、状态文件或 App。
+
+### `POST /v1/model-settings/discover`
+
+同样使用密封信封，动作为 `models.discover`，可选 `provider / baseURL / api / apiKey`。
+调用 DSH `llm.discoverModels` 查询端点公布的模型，返回 `models` 候选列表；失败返回
+400 `model-settings/discovery-failed`。该接口不写设置，也不保存临时密钥。
+
 ## 3. 会话流 `GET /v1/sessions/:id/stream`
 
 响应是长连接 `application/x-ndjson; charset=utf-8`，每行一个 JSON 帧；空行是保活心跳。

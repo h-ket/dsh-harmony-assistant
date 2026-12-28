@@ -425,3 +425,249 @@ export function shortText(value: string, limit: number): string {
   }
   return value.substring(0, limit) + '…'
 }
+
+export interface ModelChannelInfo {
+  algorithm?: string
+  publicKeySpki?: string
+  fingerprint?: string
+  challenge?: string
+  expiresAt?: number
+}
+
+export interface ModelCredentialStatus {
+  configured?: boolean
+  writable?: boolean
+  source?: string
+  masked?: string
+}
+
+export interface ModelNativeCredential {
+  ref?: string
+  configured?: boolean
+}
+
+export interface ModelRetryBackoff {
+  initialDelayMs?: number
+  maxDelayMs?: number
+  jitterRatio?: number
+}
+
+export interface ModelRetryPolicy {
+  mode?: string
+  maxRetries?: number
+  retryableCodes?: string[]
+  backoff?: ModelRetryBackoff
+}
+
+export interface ModelRetryDefaults {
+  maxRetries?: number
+  backoff?: ModelRetryBackoff
+}
+
+export interface ModelBadge {
+  text?: string
+  tone?: string
+}
+
+export interface ModelSettingModel {
+  id?: string
+  name?: string
+  originalId?: string
+  contextWindow?: number
+  maxTokens?: number
+  input?: string[]
+  reasoningEfforts?: Record<string, string | null> | boolean | null
+  hasReasoningEfforts?: boolean
+  badge?: ModelBadge
+}
+
+export interface ModelSettingProvider {
+  provider?: string
+  displayName?: string
+  settingsNs?: string
+  settingsPath?: string[]
+  adapter?: string
+  active?: boolean
+  configured?: boolean
+  removable?: boolean
+  editable?: boolean
+  keySupported?: boolean
+  nativeAuthOAuth?: boolean
+  nativeAuthEnv?: string[]
+  derivedApiKeyEnv?: string
+  apiKeyEnv?: string
+  credentialRef?: string
+  credential?: ModelCredentialStatus | null
+  nativeCredentials?: ModelNativeCredential[]
+  isCustom?: boolean
+  accountAvailable?: boolean
+  defaultBaseURL?: string
+  baseURL?: string
+  api?: string
+  retryPolicy?: ModelRetryPolicy | null
+  retryPolicyExplicit?: boolean
+  error?: string
+  revision?: number
+  models?: ModelSettingModel[]
+  modelsExplicit?: boolean
+  modelsSource?: string
+  protocols?: string[]
+  reasoningLevels?: string[]
+  retryableCodes?: string[]
+  retryDefaults?: ModelRetryDefaults
+}
+
+export interface ModelProviderOption {
+  provider?: string
+  displayName?: string
+  defaultBaseURL?: string
+  nativeAuth?: ModelNativeAuth | null
+  error?: string
+}
+
+export interface ModelNativeAuth {
+  oauth?: boolean
+  env?: string[]
+}
+
+export interface ModelAuxiliarySlot {
+  id?: string
+  label?: string
+  settingsNs?: string
+  defaultModel?: string
+  defaultEffort?: string
+  notice?: string
+}
+
+export interface ModelAuxiliarySettings {
+  available?: boolean
+  writable?: boolean
+  value?: string | ModelSelection
+  revision?: number
+  slots?: ModelAuxiliarySlot[]
+}
+
+export interface ModelSettingsResponse {
+  ok?: boolean
+  writable?: boolean
+  error?: ApiError
+  credentialError?: string
+  channel?: ModelChannelInfo
+  providers?: ModelSettingProvider[]
+  availableProviders?: ModelProviderOption[]
+  auxiliary?: ModelAuxiliarySettings
+  catalog?: ModelCatalogInfo
+  revisions?: Record<string, number>
+  protocols?: string[]
+  reasoningLevels?: string[]
+  retryableCodes?: string[]
+  retryDefaults?: ModelRetryDefaults
+}
+
+export interface ModelChannelResponse {
+  ok?: boolean
+  algorithm?: string
+  publicKeySpki?: string
+  fingerprint?: string
+  challenge?: string
+  expiresAt?: number
+  error?: ApiError
+}
+
+export interface SecureEnvelope {
+  algorithm: string
+  wrappedKey: string
+  iv: string
+  ciphertext: string
+}
+
+export interface ModelApplyRequest {
+  envelope?: SecureEnvelope
+}
+
+export interface ModelDiscoveredModel {
+  id?: string
+  name?: string
+  contextWindow?: number
+  maxTokens?: number
+  input?: string[]
+}
+
+export interface ModelDiscoveryResponse {
+  ok?: boolean
+  models?: ModelDiscoveredModel[]
+  error?: ApiError
+}
+
+export interface ModelEditDraft {
+  originalId: string
+  id: string
+  name: string
+  contextWindow: string
+  maxTokens: string
+  inputText: boolean
+  inputImage: boolean
+  reasoningEnabled: boolean
+  reasoningWasExplicit: boolean
+  reasoningOriginalFalse: boolean
+  reasoningTouched: boolean
+  reasoningLevels: string[]
+  reasoningValues: string[]
+  badgeText: string
+  badgeTone: string
+}
+
+export interface ModelReasoningEditRow {
+  level: string
+  value: string
+}
+
+export interface ModelProviderProfileDraft {
+  baseURL?: string
+  displayName?: string
+  api?: string
+  models?: ModelSettingModel[] | null
+  retryPolicy?: ModelRetryPolicy | null
+}
+
+export interface ModelCredentialSetPayload {
+  action: string
+  provider: string
+  value: string
+  expectedRevision: number
+}
+
+export interface ModelCredentialUnsetPayload {
+  action: string
+  provider: string
+  expectedRevision: number
+}
+
+export interface ModelProviderSavePayload {
+  action: string
+  provider: string
+  mode: string
+  custom?: boolean
+  profile: ModelProviderProfileDraft
+  expectedRevision: number
+}
+
+export interface ModelProviderRemovePayload {
+  action: string
+  provider: string
+  expectedRevision: number
+}
+
+export interface ModelAuxiliarySavePayload {
+  action: string
+  model: string | ModelSelection
+  expectedRevision: number
+}
+
+export interface ModelDiscoverPayload {
+  action: string
+  provider?: string
+  baseURL?: string
+  api?: string
+  apiKey?: string
+}

@@ -5,6 +5,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { StateStore } from './store.js'
+import { ModelSettingsService, ModelSettingsError } from './model-settings.js'
+import { ModelChannelError } from './secure-channel.js'
 import {
   GATEWAY_VERSION,
   PROTOCOL_VERSION,
@@ -120,6 +122,7 @@ export class HarmonyGateway {
     this.startedAt = 0
     this.saveSeenTimer = null
     this.stopping = false
+    this.modelSettings = null
   }
 
   log(level, message, extra) {
@@ -342,6 +345,9 @@ export class HarmonyGateway {
     if (parts[1] === 'options' && parts.length === 2 && method === 'GET') {
       return this.sendJson(res, 200, await this.conversationOptions())
     }
+    if (parts[1] === 'model-settings') {
+      return this.handleModelSettings(req, res, parts, method, device)
+    }
     if (parts[1] === 'fs' && parts[2] === 'directories' && parts.length === 3 && method === 'GET') {
       const directory = await this.listDirectory(url.searchParams.get('path') || '')
       return this.sendJson(res, 200, { ok: true, ...directory })
@@ -515,6 +521,37 @@ export class HarmonyGateway {
     }
 
     return result
+  }
+
+  modelSettingsService() {
+    if (!this.modelSettings) this.modelSettings = new ModelSettingsService(this)
+    return this.modelSettings
+  }
+
+  async handleModelSettings(req, res, parts, method, device) {
+    try {
+      const service = this.modelSettingsService()
+      if (parts.length === 2 && method === 'GET') {
+        return this.sendJson(res, 200, await service.snapshot())
+      }
+      if (parts.length === 3 && parts[2] === 'channel' && method === 'GET') {
+        return this.sendJson(res, 200, await service.channelFor(device.id))
+      }
+      if (parts.length === 3 && parts[2] === 'apply' && method === 'POST') {
+        const body = await this.readJson(req)
+        return this.sendJson(res, 200, await service.apply(device.id, body.envelope))
+      }
+      if (parts.length === 3 && parts[2] === 'discover' && method === 'POST') {
+        const body = await this.readJson(req)
+        return this.sendJson(res, 200, await service.discover(device.id, body.envelope))
+      }
+      throw new HttpError(404, 'gateway/not-found', '接口不存在')
+    } catch (error) {
+      if (error instanceof ModelChannelError || error instanceof ModelSettingsError) {
+        throw new HttpError(error.status, error.code, error.message)
+      }
+      throw error
+    }
   }
 
   directoryRoots() {

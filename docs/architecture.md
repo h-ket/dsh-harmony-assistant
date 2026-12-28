@@ -148,6 +148,13 @@ DSH Runtime：模型、工具、技能、MCP、内置/插件会话、审批
   270vp，窗口尺寸变化只在显示时夹紧（历史低于 270 的保存值按 270 显示，下次拖动
   结束时写回）。已保存宽度重启保留，窄屏抽屉固定 270vp 且不渲染分隔条；
   `PaneResizer` 的辅助功能标签为“调整对话列表宽度”。
+- **模型设置页**：设置新增模型页，数据来自 `settingsController.describe()`、
+  `llm.listConfigurableProviders()`、`llm.listProviders()`、`credentialsController.describe()`
+  与 `modelController.catalog()` 的归一化快照。读取只返回凭据状态与脱敏预览；
+  写入使用 `model-channel-key.pem`（RSA-2048，0600）签发的单次挑战，载荷以
+  AES-256-GCM 加密、随机密钥由 RSA-OAEP-SHA256 包裹；App 首次见到公钥即固定指纹，
+  变化时停止写入。网关只调用 DSH `settings` / `credentials` / `llm` 服务，不直接
+  改 profile 文件，也不记录密钥。
 
 ## 协议
 

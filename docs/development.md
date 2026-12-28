@@ -20,7 +20,7 @@
 [v0.2.0-alpha.1](verification-v0.2.0-alpha.1.md) 与
 [v0.1.0](verification-v0.1.0.md)。
 
-当前 App 为 `0.5.0-alpha.6`，配套网关为 `0.5.0-alpha.1`。DSH 0.4 的适配过程与实测记录见
+当前 App 为 `0.6.0-alpha.1`，配套网关为 `0.6.0-alpha.1`。DSH 0.4 的适配过程与实测记录见
 [gateway-dsh-0.4.md](../gateway/docs/gateway-dsh-0.4.md)，v0.5 的图形化目录选择、工作区
 编辑、对话选项和图标验证见 [v0.5.0-alpha.1 验证记录](verification-v0.5.0-alpha.1.md)；
 输入区与默认设置调整见 [v0.5.0-alpha.2 验证记录](verification-v0.5.0-alpha.2.md)；
@@ -31,7 +31,8 @@ alpha.4 把工作区/预设入口移到插画下方并与插画整组居中，�
 可拖动分隔条、220–440vp 范围与重启持久化见
 [v0.5.0-alpha.5 验证记录](verification-v0.5.0-alpha.5.md)；alpha.6 将握柄限制为仅拖动
 时显示，并把最小宽度设为默认 270vp（范围 270–440vp），见
-[v0.5.0-alpha.6 验证记录](verification-v0.5.0-alpha.6.md)。
+[v0.5.0-alpha.6 验证记录](verification-v0.5.0-alpha.6.md)；模型设置页、加密写入
+通道与安全边界见 [v0.6.0-alpha.1 验证记录](verification-v0.6.0-alpha.1.md)。
 
 ## 网关开发
 
@@ -104,6 +105,7 @@ hdc -t <设备序列号> shell aa start -a EntryAbility -b com.dshharmonyassista
 | `app/.../models/Models.ets` | REST/流类型与 UI 视图项映射 |
 | `app/.../service/GatewayClient.ets` | REST 客户端、GatewayError、URL 归一化 |
 | `app/.../service/LocalStore.ets` | Preferences 保存服务器地址、设备令牌与本机界面偏好（字体、视图、侧栏宽度等） |
+| `app/.../service/SecureChannel.ets` | 模型设置写入的 RSA-OAEP + AES-256-GCM 混合信封 |
 | `app/.../pages/Index.ets` | 全部页面、流式解析、状态管理、选图上传 |
 | `app/.../ui/Markdown.ets` | 无依赖 Markdown 解析（GFM 子集、任务列表、对齐表格与轻量代码高亮 token） |
 | `app/.../ui/DesignSystem.ets` | 主题 palette 与字体档位 |

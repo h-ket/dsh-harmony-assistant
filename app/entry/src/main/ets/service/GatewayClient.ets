@@ -8,7 +8,11 @@ import {
   DeviceRevokeResponse,
   DirectoryListingResponse,
   HealthResponse,
+  ModelApplyRequest,
+  ModelChannelResponse,
+  ModelDiscoveryResponse,
   ModelSelection,
+  ModelSettingsResponse,
   PairResponse,
   PreferenceUpdateRequest,
   PreferencesResponse,
@@ -360,5 +364,25 @@ export class GatewayClient {
   async updatePreferences(body: PreferenceUpdateRequest): Promise<PreferencesResponse> {
     const text: string = await this.request('/v1/preferences', http.RequestMethod.PATCH, JSON.stringify(body))
     return JSON.parse(text) as PreferencesResponse
+  }
+
+  async modelSettings(): Promise<ModelSettingsResponse> {
+    const text: string = await this.request('/v1/model-settings', http.RequestMethod.GET, '')
+    return JSON.parse(text) as ModelSettingsResponse
+  }
+
+  async modelSettingsChannel(): Promise<ModelChannelResponse> {
+    const text: string = await this.request('/v1/model-settings/channel', http.RequestMethod.GET, '')
+    return JSON.parse(text) as ModelChannelResponse
+  }
+
+  async applyModelSettings(body: ModelApplyRequest): Promise<ModelSettingsResponse> {
+    const text: string = await this.request('/v1/model-settings/apply', http.RequestMethod.POST, JSON.stringify(body))
+    return JSON.parse(text) as ModelSettingsResponse
+  }
+
+  async discoverModels(body: ModelApplyRequest): Promise<ModelDiscoveryResponse> {
+    const text: string = await this.request('/v1/model-settings/discover', http.RequestMethod.POST, JSON.stringify(body))
+    return JSON.parse(text) as ModelDiscoveryResponse
   }
 }

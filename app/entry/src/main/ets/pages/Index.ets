@@ -14,10 +14,34 @@ import {
   DeviceInfo,
   DirectoryEntry,
   DirectoryRoot,
+  ModelAuxiliarySettings,
+  ModelAuxiliarySavePayload,
+  ModelCatalogInfo,
+  ModelChannelInfo,
+  ModelChannelResponse,
+  ModelCredentialSetPayload,
+  ModelCredentialStatus,
+  ModelCredentialUnsetPayload,
+  ModelDiscoveredModel,
+  ModelDiscoverPayload,
+  ModelDiscoveryResponse,
+  ModelEditDraft,
   ModelCatalogModel,
   ModelProviderGroup,
+  ModelProviderOption,
+  ModelProviderProfileDraft,
+  ModelProviderRemovePayload,
+  ModelProviderSavePayload,
+  ModelReasoningEditRow,
+  ModelRetryBackoff,
   ModelReasoningEffort,
+  ModelRetryDefaults,
+  ModelRetryPolicy,
   ModelSelection,
+  ModelSettingModel,
+  ModelSettingProvider,
+  ModelSettingsResponse,
+  SecureEnvelope,
   PairResponse,
   PendingImage,
   PermissionOption,
@@ -38,6 +62,7 @@ import {
 } from '../model/Models'
 import { GatewayClient, GatewayError, normalizeBaseUrl } from '../service/GatewayClient'
 import { LocalStore } from '../service/LocalStore'
+import { sealModelPayload } from '../service/SecureChannel'
 import {
   FONT_DEFAULT_LEVEL,
   FONT_SCALES,
@@ -68,6 +93,7 @@ const SIDEBAR_MIN_WIDTH: number = SIDEBAR_DEFAULT_WIDTH
 const SIDEBAR_MAX_WIDTH: number = 440
 const CHAT_MIN_WIDTH: number = 420
 const PANE_RESIZER_WIDTH: number = 16
+const PI_AI_SETTINGS_NS: string = 'llm-pi-ai'
 
 @Entry
 @Component
@@ -212,6 +238,80 @@ struct Index {
   @State launcherIconStyle: string = 'light'
   @State launcherIconBusy: boolean = false
   @State launcherIconError: string = ''
+  @State modelsLoaded: boolean = false
+  @State modelsLoading: boolean = false
+  @State modelsBusy: boolean = false
+  @State modelsError: string = ''
+  @State modelsWritable: boolean = false
+  @State modelProviders: ModelSettingProvider[] = []
+  @State modelAvailableProviders: ModelProviderOption[] = []
+  @State modelAuxiliary: ModelAuxiliarySettings = {}
+  @State modelCatalog: ModelCatalogInfo = {}
+  @State modelProtocols: string[] = []
+  @State modelReasoningLevels: string[] = []
+  @State modelRetryableCodes: string[] = []
+  @State modelRetryDefaults: ModelRetryDefaults = {}
+  @State modelRevisions: Record<string, number> = {}
+  @State modelSecurityError: string = ''
+  @State modelActionMessage: string = ''
+  @State modelActionError: string = ''
+  @State modelEditingProvider: string = ''
+  @State modelEditBaseURL: string = ''
+  @State modelEditDisplayName: string = ''
+  @State modelEditApi: string = ''
+  @State modelEditModels: ModelEditDraft[] = []
+  @State modelModelsDirty: boolean = false
+  @State modelModelsReset: boolean = false
+  @State modelKeyEditing: boolean = false
+  @State modelKeyDraft: string = ''
+  @State modelKeyVisible: boolean = false
+  @State modelConfirmClearKey: boolean = false
+  @State modelConfirmRemoveProvider: boolean = false
+  @State modelEditError: string = ''
+  @State modelRetryMode: string = 'inherit'
+  @State modelRetryMaxRetries: string = ''
+  @State modelRetryInitialDelay: string = ''
+  @State modelRetryMaxDelay: string = ''
+  @State modelRetryJitter: string = ''
+  @State modelRetryCodes: string[] = []
+  @State modelRetryCustomCodes: string = ''
+  @State modelRetryDirty: boolean = false
+  @State modelRetryError: string = ''
+  @State modelFormContext: string = 'provider'
+  @State modelFormIndex: number = -1
+  @State modelFormOriginalId: string = ''
+  @State modelFormId: string = ''
+  @State modelFormName: string = ''
+  @State modelFormContextWindow: string = ''
+  @State modelFormMaxTokens: string = ''
+  @State modelFormInputText: boolean = false
+  @State modelFormInputImage: boolean = false
+  @State modelFormReasoningEnabled: boolean = false
+  @State modelFormReasoningTouched: boolean = false
+  @State modelFormReasoningWasExplicit: boolean = false
+  @State modelFormReasoningOriginalFalse: boolean = false
+  @State modelFormReasoningRows: ModelReasoningEditRow[] = []
+  @State modelFormBadgeText: string = ''
+  @State modelFormBadgeTone: string = ''
+  @State modelFormError: string = ''
+  @State modelAddMode: string = 'third-party'
+  @State modelAddSearch: string = ''
+  @State modelAddSelectedProvider: string = ''
+  @State modelAddDisplayName: string = ''
+  @State modelAddApi: string = 'openai-completions'
+  @State modelAddBaseURL: string = ''
+  @State modelAddKey: string = ''
+  @State modelAddKeyVisible: boolean = false
+  @State modelAddModels: ModelEditDraft[] = []
+  @State modelAddError: string = ''
+  @State modelDiscoveryLoading: boolean = false
+  @State modelDiscoveryModels: ModelDiscoveredModel[] = []
+  @State modelDiscoverySelected: string[] = []
+  @State modelDiscoveryAttempted: boolean = false
+  @State modelAuxPendingProvider: string = ''
+  @State modelAuxPendingModel: string = ''
+  @State modelAuxPendingEfforts: ModelReasoningEffort[] = []
+  @State modelAuxSaving: boolean = false
 
   private store: LocalStore = new LocalStore()
   private client: GatewayClient | null = null
@@ -242,6 +342,9 @@ struct Index {
   private legacyAppearance: string = 'system'
   private folderBrowserRequestId: number = 0
   private paneDragStartWidth: number = SIDEBAR_DEFAULT_WIDTH
+  private modelPinFingerprint: string = ''
+  private modelPinPublicKey: string = ''
+  private modelPinLoaded: boolean = false
 
   aboutToAppear(): void {
     this.refreshSystemPreferences()
@@ -655,6 +758,850 @@ struct Index {
     this.showAppearanceMenu = false
     this.showLanguagePicker = false
     this.showRevokeConfirm = false
+    this.modelEditingProvider = ''
+    this.modelConfirmClearKey = false
+    this.modelConfirmRemoveProvider = false
+    this.modelKeyDraft = ''
+    this.modelKeyVisible = false
+    this.modelSecurityError = ''
+    this.modelActionMessage = ''
+    this.modelActionError = ''
+  }
+
+  private async openModelsPage(): Promise<void> {
+    this.settingsPage = 'models'
+    this.modelEditingProvider = ''
+    this.modelActionMessage = ''
+    this.modelActionError = ''
+    this.modelSecurityError = ''
+    await this.refreshModels(true)
+  }
+
+  private async refreshModels(force: boolean): Promise<void> {
+    const client: GatewayClient | null = this.client
+    if (client === null || this.modelsLoading) {
+      return
+    }
+    if (this.modelsLoaded && !force) {
+      return
+    }
+    this.modelsLoading = true
+    this.modelsError = ''
+    try {
+      const response: ModelSettingsResponse = await client.modelSettings()
+      if (response.ok !== true) {
+        this.modelsError = this.t('无法读取模型设置。', 'Could not read the model settings.')
+      } else if (!this.applyModelSnapshot(response)) {
+        this.modelsError = this.t('模型设置响应无效。', 'The model settings response was invalid.')
+      }
+    } catch (e) {
+      this.modelsError = this.t('无法读取模型设置：', 'Could not read the model settings: ') +
+        (e as Error).message
+    } finally {
+      this.modelsLoading = false
+    }
+  }
+
+  private applyModelSnapshot(response: ModelSettingsResponse): boolean {
+    this.modelsWritable = response.writable === true
+    this.modelProviders = response.providers !== undefined ? response.providers : []
+    this.modelAvailableProviders = response.availableProviders !== undefined
+      ? response.availableProviders : []
+    this.modelAuxiliary = response.auxiliary !== undefined ? response.auxiliary : {}
+    this.modelCatalog = response.catalog !== undefined ? response.catalog : {}
+    this.modelProtocols = response.protocols !== undefined ? response.protocols : []
+    this.modelReasoningLevels = response.reasoningLevels !== undefined ? response.reasoningLevels : []
+    this.modelRetryableCodes = response.retryableCodes !== undefined ? response.retryableCodes : []
+    this.modelRetryDefaults = response.retryDefaults !== undefined ? response.retryDefaults : {}
+    this.modelRevisions = response.revisions !== undefined ? response.revisions : {}
+    const channel: ModelChannelInfo | undefined = response.channel
+    if (channel !== undefined && channel.publicKeySpki !== undefined &&
+      channel.publicKeySpki.length > 0 && channel.fingerprint !== undefined) {
+      this.pinModelChannel(channel.publicKeySpki, channel.fingerprint)
+    }
+    this.modelsLoaded = true
+    return true
+  }
+
+  // Pin the gateway channel key on first sight. A later key change is never
+  // silently accepted: the page stays read-only for writes until the user
+  // reopens this page after confirming the computer.
+  private pinModelChannel(publicKeySpki: string, fingerprint: string): void {
+    if (this.modelPinLoaded && this.modelPinFingerprint.length > 0 &&
+      this.modelPinFingerprint !== fingerprint) {
+      this.modelSecurityError = this.t(
+        '电脑端模型加密密钥已变化，本次会话不再提交写入；请返回到电脑确认后重新打开此页。',
+        'The computer’s model channel key changed. Writes are disabled in this session; verify the computer, then reopen this page.')
+      this.modelPinPublicKey = ''
+      return
+    }
+    this.modelPinFingerprint = fingerprint
+    this.modelPinPublicKey = publicKeySpki
+    this.modelPinLoaded = true
+  }
+
+  private modelWriteBlocked(): boolean {
+    if (this.modelSecurityError.length > 0) {
+      return true
+    }
+    if (!this.modelsWritable) {
+      return true
+    }
+    if (!this.modelPinLoaded || this.modelPinPublicKey.length === 0) {
+      this.modelSecurityError = this.t(
+        '尚未取得电脑端模型加密公钥，请刷新后重试。',
+        'The computer’s model encryption key is not available yet; refresh and try again.')
+      return true
+    }
+    return false
+  }
+
+  private async sealModelRequest(payloadJson: string): Promise<SecureEnvelope> {
+    const channel: ModelChannelResponse = await (this.client as GatewayClient).modelSettingsChannel()
+    if (channel.ok !== true || channel.publicKeySpki === undefined || channel.publicKeySpki.length === 0 ||
+      channel.challenge === undefined || channel.challenge.length === 0 || channel.fingerprint === undefined) {
+      throw new Error(this.t('无法取得模型加密密钥。', 'Could not obtain the model encryption key.'))
+    }
+    this.pinModelChannel(channel.publicKeySpki, channel.fingerprint)
+    if (this.modelSecurityError.length > 0) {
+      throw new Error(this.modelSecurityError)
+    }
+    const body: string = payloadJson.substring(0, payloadJson.length - 1) +
+      ',"v":1,"challenge":' + JSON.stringify(channel.challenge) + '}'
+    return await sealModelPayload(body, channel.publicKeySpki)
+  }
+
+  private async runModelAction(payloadJson: string): Promise<boolean> {
+    const client: GatewayClient | null = this.client
+    if (client === null) {
+      return false
+    }
+    if (this.modelWriteBlocked()) {
+      return false
+    }
+    this.modelsBusy = true
+    this.modelActionError = ''
+    this.modelActionMessage = ''
+    try {
+      const envelope: SecureEnvelope = await this.sealModelRequest(payloadJson)
+      const response: ModelSettingsResponse = await client.applyModelSettings({ envelope: envelope })
+      if (response.ok !== true) {
+        this.modelActionError = this.t('电脑拒绝了这次修改。', 'The computer rejected this change.')
+        return false
+      }
+      this.applyModelSnapshot(response)
+      this.modelActionMessage = this.t('已保存', 'Saved')
+      return true
+    } catch (e) {
+      this.modelActionError = (e as Error).message
+      return false
+    } finally {
+      this.modelsBusy = false
+    }
+  }
+
+  private providerFor(provider: string): ModelSettingProvider | undefined {
+    for (let i: number = 0; i < this.modelProviders.length; i++) {
+      if (this.modelProviders[i].provider === provider) {
+        return this.modelProviders[i]
+      }
+    }
+    return undefined
+  }
+
+  private modelInputLabel(input: string[] | undefined): string {
+    const list: string[] = input !== undefined ? input : []
+    const parts: string[] = []
+    for (let i: number = 0; i < list.length; i++) {
+      if (list[i] === 'text') {
+        parts.push(this.t('文本', 'Text'))
+      } else if (list[i] === 'image') {
+        parts.push(this.t('图片', 'Image'))
+      }
+    }
+    return parts.join(' · ')
+  }
+
+  private modelCapacityLabel(model: ModelSettingModel): string {
+    const bits: string[] = []
+    if (model.contextWindow !== undefined && model.contextWindow > 0) {
+      bits.push('Ctx ' + this.compactNumber(model.contextWindow))
+    }
+    if (model.maxTokens !== undefined && model.maxTokens > 0) {
+      bits.push('Max ' + this.compactNumber(model.maxTokens))
+    }
+    const input: string = this.modelInputLabel(model.input)
+    if (input.length > 0) {
+      bits.push(input)
+    }
+    return bits.join(' · ')
+  }
+
+  private compactNumber(value: number): string {
+    if (value >= 1000000) {
+      const millions: number = value / 1000000
+      return (Math.round(millions * 10) / 10).toString() + 'M'
+    }
+    if (value >= 1000) {
+      const thousands: number = value / 1000
+      return (Math.round(thousands * 10) / 10).toString() + 'K'
+    }
+    return value.toString()
+  }
+
+  private keyStateLabel(provider: ModelSettingProvider): string {
+    const credential: ModelCredentialStatus | null | undefined = provider.credential
+    if (credential !== null && credential !== undefined && credential.configured === true) {
+      return credential.masked !== undefined && credential.masked.length > 0
+        ? this.t('已配置 · ', 'Configured · ') + credential.masked
+        : this.t('已配置', 'Configured')
+    }
+    if (provider.nativeAuthEnv !== undefined && provider.nativeAuthEnv.length > 0) {
+      return this.t('未配置（可用环境变量）', 'Not configured (environment fallback)')
+    }
+    return this.t('未配置', 'Not configured')
+  }
+
+  private async saveProviderKey(provider: string, value: string): Promise<void> {
+    const row: ModelSettingProvider | undefined = this.providerFor(provider)
+    if (row === undefined) {
+      return
+    }
+    const payload: ModelCredentialSetPayload = {
+      action: 'credential.set',
+      provider: provider,
+      value: value,
+      expectedRevision: row.revision !== undefined ? row.revision : 0
+    }
+    const ok: boolean = await this.runModelAction(JSON.stringify(payload))
+    if (ok) {
+      this.modelKeyDraft = ''
+      this.modelKeyVisible = false
+      this.modelKeyEditing = false
+      this.modelEditError = ''
+    }
+  }
+
+  private async clearProviderKey(provider: string): Promise<void> {
+    const row: ModelSettingProvider | undefined = this.providerFor(provider)
+    if (row === undefined) {
+      return
+    }
+    const payload: ModelCredentialUnsetPayload = {
+      action: 'credential.unset',
+      provider: provider,
+      expectedRevision: row.revision !== undefined ? row.revision : 0
+    }
+    const ok: boolean = await this.runModelAction(JSON.stringify(payload))
+    this.modelConfirmClearKey = false
+    if (ok) {
+      this.modelKeyDraft = ''
+      this.modelKeyEditing = false
+    }
+  }
+
+  private async removeProvider(provider: string): Promise<void> {
+    const row: ModelSettingProvider | undefined = this.providerFor(provider)
+    if (row === undefined) {
+      return
+    }
+    const payload: ModelProviderRemovePayload = {
+      action: 'provider.remove',
+      provider: provider,
+      expectedRevision: row.revision !== undefined ? row.revision : 0
+    }
+    const ok: boolean = await this.runModelAction(JSON.stringify(payload))
+    this.modelConfirmRemoveProvider = false
+    if (ok) {
+      this.modelEditingProvider = ''
+      this.settingsPage = 'models'
+    }
+  }
+
+  private retryDraftFromProvider(row: ModelSettingProvider): void {
+    const policy: ModelRetryPolicy | null | undefined = row.retryPolicy
+    const defaults: ModelRetryDefaults = this.modelRetryDefaults
+    const fallbackMax: number = defaults.maxRetries !== undefined ? defaults.maxRetries : 5
+    const fallbackInitial: number = defaults.backoff !== undefined && defaults.backoff.initialDelayMs !== undefined
+      ? defaults.backoff.initialDelayMs : 500
+    const fallbackMaxDelay: number = defaults.backoff !== undefined && defaults.backoff.maxDelayMs !== undefined
+      ? defaults.backoff.maxDelayMs : 10000
+    const fallbackJitter: number = defaults.backoff !== undefined && defaults.backoff.jitterRatio !== undefined
+      ? defaults.backoff.jitterRatio : 0.1
+    if (policy === null || policy === undefined) {
+      this.modelRetryMode = 'inherit'
+      this.modelRetryMaxRetries = fallbackMax.toString()
+      this.modelRetryInitialDelay = fallbackInitial.toString()
+      this.modelRetryMaxDelay = fallbackMaxDelay.toString()
+      this.modelRetryJitter = fallbackJitter.toString()
+      this.modelRetryCodes = this.modelRetryableCodes.slice()
+      this.modelRetryCustomCodes = ''
+    } else {
+      this.modelRetryMode = policy.mode === 'always' ? 'always' : 'normal'
+      this.modelRetryMaxRetries = policy.maxRetries !== undefined
+        ? policy.maxRetries.toString() : fallbackMax.toString()
+      const backoff: ModelRetryBackoff | undefined = policy.backoff
+      this.modelRetryInitialDelay = backoff !== undefined && backoff.initialDelayMs !== undefined
+        ? backoff.initialDelayMs.toString() : fallbackInitial.toString()
+      this.modelRetryMaxDelay = backoff !== undefined && backoff.maxDelayMs !== undefined
+        ? backoff.maxDelayMs.toString() : fallbackMaxDelay.toString()
+      this.modelRetryJitter = backoff !== undefined && backoff.jitterRatio !== undefined
+        ? backoff.jitterRatio.toString() : fallbackJitter.toString()
+      this.modelRetryCodes = policy.retryableCodes !== undefined ? policy.retryableCodes.slice()
+        : this.modelRetryableCodes.slice()
+      this.modelRetryCustomCodes = ''
+    }
+    this.modelRetryDirty = false
+    this.modelRetryError = ''
+  }
+
+  private buildRetryPolicy(): ModelRetryPolicy | null {
+    if (this.modelRetryMode === 'inherit') {
+      return null
+    }
+    const initial: number = Number(this.modelRetryInitialDelay)
+    const maxDelay: number = Number(this.modelRetryMaxDelay)
+    const jitter: number = Number(this.modelRetryJitter)
+    if (!isFinite(initial) || initial <= 0 || !isFinite(maxDelay) || maxDelay <= 0 ||
+      !isFinite(jitter) || jitter < 0 || jitter > 1) {
+      this.modelRetryError = this.t('退避数值无效：需为正数，抖动在 0 到 1 之间。',
+        'Invalid backoff: use positive delays and a jitter between 0 and 1.')
+      return null
+    }
+    const policy: ModelRetryPolicy = {
+      mode: this.modelRetryMode,
+      backoff: { initialDelayMs: initial, maxDelayMs: maxDelay, jitterRatio: jitter }
+    }
+    if (this.modelRetryMode === 'normal') {
+      const retries: number = Number(this.modelRetryMaxRetries)
+      if (!Number.isInteger(retries) || retries < 0) {
+        this.modelRetryError = this.t('最大重试次数必须是非负整数。',
+          'Max retries must be a non-negative whole number.')
+        return null
+      }
+      const codes: string[] = this.modelRetryCodes.slice()
+      const custom: string[] = this.modelRetryCustomCodes.split(',')
+      for (let i: number = 0; i < custom.length; i++) {
+        const code: string = custom[i].trim()
+        if (code.length > 0 && codes.indexOf(code) < 0) {
+          codes.push(code)
+        }
+      }
+      if (codes.length === 0) {
+        this.modelRetryError = this.t('至少选择一个可重试错误码。', 'Select at least one retryable error code.')
+        return null
+      }
+      policy.maxRetries = retries
+      policy.retryableCodes = codes
+    }
+    this.modelRetryError = ''
+    return policy
+  }
+
+  private draftFromModel(model: ModelSettingModel): ModelEditDraft {
+    const input: string[] = model.input !== undefined ? model.input : []
+    const efforts: Record<string, string | null> | boolean | null | undefined = model.reasoningEfforts
+    const levels: string[] = []
+    const values: string[] = []
+    let enabled: boolean = false
+    if (efforts !== null && efforts !== undefined && efforts !== false && typeof efforts === 'object') {
+      enabled = true
+      for (let i: number = 0; i < this.modelReasoningLevels.length; i++) {
+        const level: string = this.modelReasoningLevels[i]
+        const value: string | null | undefined = efforts[level]
+        if (value !== undefined) {
+          levels.push(level)
+          values.push(value !== null ? value : '')
+        }
+      }
+    }
+    return {
+      originalId: model.id !== undefined ? model.id : '',
+      id: model.id !== undefined ? model.id : '',
+      name: model.name !== undefined ? model.name : '',
+      contextWindow: model.contextWindow !== undefined ? model.contextWindow.toString() : '',
+      maxTokens: model.maxTokens !== undefined ? model.maxTokens.toString() : '',
+      inputText: input.indexOf('text') >= 0,
+      inputImage: input.indexOf('image') >= 0,
+      reasoningEnabled: enabled,
+      reasoningWasExplicit: model.hasReasoningEfforts === true,
+      reasoningOriginalFalse: efforts === false,
+      reasoningTouched: false,
+      reasoningLevels: levels,
+      reasoningValues: values,
+      badgeText: model.badge !== undefined && model.badge.text !== undefined ? model.badge.text : '',
+      badgeTone: model.badge !== undefined && model.badge.tone !== undefined ? model.badge.tone : ''
+    }
+  }
+
+  private modelFromDraft(draft: ModelEditDraft): ModelSettingModel {
+    const model: ModelSettingModel = { id: draft.id, originalId: draft.originalId }
+    if (draft.name.length > 0) {
+      model.name = draft.name
+    }
+    const context: number = Number(draft.contextWindow)
+    if (draft.contextWindow.length > 0 && isFinite(context) && context > 0) {
+      model.contextWindow = Math.round(context)
+    }
+    const maxTokens: number = Number(draft.maxTokens)
+    if (draft.maxTokens.length > 0 && isFinite(maxTokens) && maxTokens > 0) {
+      model.maxTokens = Math.round(maxTokens)
+    }
+    const input: string[] = []
+    if (draft.inputText) {
+      input.push('text')
+    }
+    if (draft.inputImage) {
+      input.push('image')
+    }
+    model.input = input
+    if (draft.reasoningEnabled) {
+      const efforts: Record<string, string | null> = {}
+      for (let i: number = 0; i < draft.reasoningLevels.length; i++) {
+        const value: string = draft.reasoningValues[i] !== undefined ? draft.reasoningValues[i] : ''
+        efforts[draft.reasoningLevels[i]] = value.length > 0 ? value : null
+      }
+      model.reasoningEfforts = efforts
+    }
+    return model
+  }
+
+  private async saveProviderDraft(row: ModelSettingProvider, provider: string): Promise<void> {
+    const models: ModelSettingModel[] = []
+    for (let i: number = 0; i < this.modelEditModels.length; i++) {
+      models.push(this.modelFromDraft(this.modelEditModels[i]))
+    }
+    const profile: ModelProviderProfileDraft = {}
+    if (row.adapter === 'pi-ai' || row.adapter === 'deepseek') {
+      if (this.modelEditBaseURL.length > 0) {
+        profile.baseURL = this.modelEditBaseURL
+      } else {
+        profile.baseURL = ''
+      }
+    }
+    if (row.isCustom === true) {
+      profile.displayName = this.modelEditDisplayName
+      profile.api = this.modelEditApi
+    }
+    profile.models = this.modelModelsReset ? null : models
+    const retry: ModelRetryPolicy | null = this.buildRetryPolicy()
+    if (this.modelRetryError.length > 0) {
+      return
+    }
+    if (this.modelRetryMode === 'inherit') {
+      profile.retryPolicy = null
+    } else if (retry !== null) {
+      profile.retryPolicy = retry
+    }
+    const payload: ModelProviderSavePayload = {
+      action: 'provider.save',
+      provider: provider,
+      mode: 'update',
+      profile: profile,
+      expectedRevision: row.revision !== undefined ? row.revision : 0
+    }
+    this.modelEditError = ''
+    const ok: boolean = await this.runModelAction(JSON.stringify(payload))
+    if (ok) {
+      this.modelModelsDirty = false
+      this.modelModelsReset = false
+      this.modelEditError = ''
+      const fresh: ModelSettingProvider | undefined = this.providerFor(provider)
+      if (fresh !== undefined) {
+        this.loadProviderDraft(fresh)
+      }
+    } else if (this.modelActionError.length > 0) {
+      this.modelEditError = this.modelActionError
+    }
+  }
+
+  private openProviderEditor(provider: string): void {
+    const row: ModelSettingProvider | undefined = this.providerFor(provider)
+    if (row === undefined) {
+      return
+    }
+    this.modelEditingProvider = provider
+    this.settingsPage = 'modelProvider'
+    this.modelEditError = ''
+    this.modelActionMessage = ''
+    this.modelActionError = ''
+    this.modelKeyEditing = false
+    this.modelKeyDraft = ''
+    this.modelKeyVisible = false
+    this.modelConfirmClearKey = false
+    this.modelConfirmRemoveProvider = false
+    this.loadProviderDraft(row)
+  }
+
+  private loadProviderDraft(row: ModelSettingProvider): void {
+    this.modelEditBaseURL = row.baseURL !== undefined && row.baseURL.length > 0
+      ? row.baseURL : ''
+    this.modelEditDisplayName = row.displayName !== undefined ? row.displayName : ''
+    this.modelEditApi = row.api !== undefined && row.api.length > 0 ? row.api : 'openai-completions'
+    const drafts: ModelEditDraft[] = []
+    const models: ModelSettingModel[] = row.models !== undefined ? row.models : []
+    for (let i: number = 0; i < models.length; i++) {
+      drafts.push(this.draftFromModel(models[i]))
+    }
+    this.modelEditModels = drafts
+    this.modelModelsDirty = false
+    this.modelModelsReset = false
+    this.retryDraftFromProvider(row)
+  }
+
+  private openModelForm(context: string, index: number): void {
+    this.modelFormContext = context
+    this.modelFormIndex = index
+    let draft: ModelEditDraft
+    if (index >= 0) {
+      const source: ModelEditDraft[] = context === 'add' ? this.modelAddModels : this.modelEditModels
+      draft = source[index]
+    } else {
+      draft = {
+        originalId: '', id: '', name: '', contextWindow: '', maxTokens: '',
+        inputText: true, inputImage: false,
+        reasoningEnabled: false, reasoningWasExplicit: false, reasoningOriginalFalse: false,
+        reasoningTouched: false, reasoningLevels: [], reasoningValues: [],
+        badgeText: '', badgeTone: ''
+      }
+    }
+    this.modelFormOriginalId = draft.originalId
+    this.modelFormId = draft.id
+    this.modelFormName = draft.name
+    this.modelFormContextWindow = draft.contextWindow
+    this.modelFormMaxTokens = draft.maxTokens
+    this.modelFormInputText = draft.inputText
+    this.modelFormInputImage = draft.inputImage
+    this.modelFormReasoningEnabled = draft.reasoningEnabled
+    this.modelFormReasoningTouched = false
+    this.modelFormReasoningWasExplicit = draft.reasoningWasExplicit
+    this.modelFormReasoningOriginalFalse = draft.reasoningOriginalFalse
+    this.modelFormBadgeText = draft.badgeText
+    this.modelFormBadgeTone = draft.badgeTone
+    const rows: ModelReasoningEditRow[] = []
+    if (draft.reasoningEnabled && draft.reasoningLevels.length > 0) {
+      for (let i: number = 0; i < draft.reasoningLevels.length; i++) {
+        rows.push({ level: draft.reasoningLevels[i], value: draft.reasoningValues[i] })
+      }
+    } else {
+      for (let i: number = 0; i < this.modelReasoningLevels.length; i++) {
+        const level: string = this.modelReasoningLevels[i]
+        if (level === 'low' || level === 'medium' || level === 'high') {
+          rows.push({ level: level, value: level })
+        }
+      }
+    }
+    this.modelFormReasoningRows = rows
+    this.modelFormError = ''
+    this.settingsPage = 'modelForm'
+  }
+
+  private toggleReasoningLevel(level: string): void {
+    const rows: ModelReasoningEditRow[] = this.modelFormReasoningRows.slice()
+    let found: number = -1
+    for (let i: number = 0; i < rows.length; i++) {
+      if (rows[i].level === level) {
+        found = i
+        break
+      }
+    }
+    if (found >= 0) {
+      rows.splice(found, 1)
+    } else {
+      const order: string[] = this.modelReasoningLevels
+      const next: ModelReasoningEditRow[] = []
+      const inserted: ModelReasoningEditRow = { level: level, value: level }
+      let placed: boolean = false
+      for (let i: number = 0; i < order.length; i++) {
+        for (let j: number = 0; j < rows.length; j++) {
+          if (rows[j].level === order[i]) {
+            next.push(rows[j])
+          }
+        }
+        if (order[i] === level && !placed) {
+          next.push(inserted)
+          placed = true
+        }
+      }
+      this.modelFormReasoningRows = next
+      this.modelFormReasoningTouched = true
+      return
+    }
+    this.modelFormReasoningRows = rows
+    this.modelFormReasoningTouched = true
+  }
+
+  private saveModelForm(): void {
+    const id: string = this.modelFormId.trim()
+    if (id.length === 0) {
+      this.modelFormError = this.t('模型 ID 不能为空。', 'The model ID cannot be empty.')
+      return
+    }
+    const draft: ModelEditDraft = {
+      originalId: this.modelFormOriginalId,
+      id: id,
+      name: this.modelFormName.trim(),
+      contextWindow: this.modelFormContextWindow.trim(),
+      maxTokens: this.modelFormMaxTokens.trim(),
+      inputText: this.modelFormInputText,
+      inputImage: this.modelFormInputImage,
+      reasoningEnabled: this.modelFormReasoningEnabled,
+      reasoningWasExplicit: this.modelFormReasoningWasExplicit,
+      reasoningOriginalFalse: this.modelFormReasoningOriginalFalse,
+      reasoningTouched: this.modelFormReasoningTouched,
+      reasoningLevels: [],
+      reasoningValues: [],
+      badgeText: this.modelFormBadgeText,
+      badgeTone: this.modelFormBadgeTone
+    }
+    if (this.modelFormReasoningEnabled) {
+      const levels: string[] = []
+      const values: string[] = []
+      for (let i: number = 0; i < this.modelFormReasoningRows.length; i++) {
+        levels.push(this.modelFormReasoningRows[i].level)
+        values.push(this.modelFormReasoningRows[i].value)
+      }
+      draft.reasoningLevels = levels
+      draft.reasoningValues = values
+    }
+    if (this.modelFormContext === 'add') {
+      const list: ModelEditDraft[] = this.modelAddModels.slice()
+      if (this.modelFormIndex >= 0) {
+        list[this.modelFormIndex] = draft
+      } else {
+        list.push(draft)
+      }
+      this.modelAddModels = list
+      this.settingsPage = 'modelsAdd'
+      return
+    }
+    const list: ModelEditDraft[] = this.modelEditModels.slice()
+    if (this.modelFormIndex >= 0) {
+      list[this.modelFormIndex] = draft
+    } else {
+      list.push(draft)
+    }
+    this.modelEditModels = list
+    this.modelModelsDirty = true
+    this.modelModelsReset = false
+    this.settingsPage = 'modelProvider'
+  }
+
+  private deleteModelDraft(index: number): void {
+    if (this.modelEditModels.length <= 1) {
+      this.modelEditError = this.t('至少保留一个模型。', 'Keep at least one model.')
+      return
+    }
+    const list: ModelEditDraft[] = this.modelEditModels.slice()
+    list.splice(index, 1)
+    this.modelEditModels = list
+    this.modelModelsDirty = true
+    this.modelEditError = ''
+  }
+
+  private openAddProvider(): void {
+    this.settingsPage = 'modelsAdd'
+    this.modelAddMode = this.modelAvailableProviders.length > 0 ? 'third-party' : 'custom'
+    this.modelAddSearch = ''
+    this.modelAddSelectedProvider = ''
+    this.modelAddDisplayName = ''
+    this.modelAddApi = this.modelProtocols.length > 0 ? this.modelProtocols[0] : 'openai-completions'
+    this.modelAddBaseURL = ''
+    this.modelAddKey = ''
+    this.modelAddKeyVisible = false
+    this.modelAddModels = []
+    this.modelAddError = ''
+    this.modelDiscoveryModels = []
+    this.modelDiscoverySelected = []
+    this.modelDiscoveryAttempted = false
+  }
+
+  private filteredAvailableProviders(): ModelProviderOption[] {
+    const query: string = this.modelAddSearch.trim().toLowerCase()
+    const out: ModelProviderOption[] = []
+    for (let i: number = 0; i < this.modelAvailableProviders.length; i++) {
+      const item: ModelProviderOption = this.modelAvailableProviders[i]
+      const name: string = (item.provider !== undefined ? item.provider : '') + ' ' +
+        (item.displayName !== undefined ? item.displayName : '')
+      if (query.length === 0 || name.toLowerCase().indexOf(query) >= 0) {
+        out.push(item)
+      }
+    }
+    return out
+  }
+
+  private selectAvailableProvider(provider: string): void {
+    this.modelAddSelectedProvider = provider
+    for (let i: number = 0; i < this.modelAvailableProviders.length; i++) {
+      const item: ModelProviderOption = this.modelAvailableProviders[i]
+      if (item.provider === provider) {
+        this.modelAddBaseURL = item.defaultBaseURL !== undefined ? item.defaultBaseURL : ''
+        this.modelAddDisplayName = item.displayName !== undefined ? item.displayName : provider
+        break
+      }
+    }
+    this.modelAddError = ''
+  }
+
+  private async discoverModelCandidates(): Promise<void> {
+    const client: GatewayClient | null = this.client
+    if (client === null) {
+      return
+    }
+    if (this.modelWriteBlocked()) {
+      return
+    }
+    this.modelDiscoveryLoading = true
+    this.modelAddError = ''
+    this.modelDiscoveryAttempted = true
+    try {
+      const targetProvider: string = this.modelAddMode === 'custom'
+        ? this.modelAddSelectedProvider : this.modelAddSelectedProvider
+      const payload: ModelDiscoverPayload = { action: 'models.discover' }
+      if (targetProvider.length > 0) {
+        payload.provider = targetProvider
+      }
+      if (this.modelAddBaseURL.trim().length > 0) {
+        payload.baseURL = this.modelAddBaseURL.trim()
+      }
+      if (this.modelAddMode === 'custom') {
+        payload.api = this.modelAddApi
+      }
+      if (this.modelAddKey.trim().length > 0) {
+        payload.apiKey = this.modelAddKey.trim()
+      }
+      const envelope: SecureEnvelope = await this.sealModelRequest(JSON.stringify(payload))
+      const response: ModelDiscoveryResponse = await client.discoverModels({ envelope: envelope })
+      if (response.ok !== true) {
+        this.modelAddError = this.t('模型发现失败。', 'Model discovery failed.')
+        this.modelDiscoveryModels = []
+        return
+      }
+      const found: ModelDiscoveredModel[] = response.models !== undefined ? response.models : []
+      this.modelDiscoveryModels = found
+      const selected: string[] = []
+      for (let i: number = 0; i < found.length; i++) {
+        if (found[i].id !== undefined) {
+          selected.push(found[i].id as string)
+        }
+      }
+      this.modelDiscoverySelected = selected
+      this.modelAddModels = []
+      this.modelAddError = found.length === 0
+        ? this.t('端点没有公布任何模型。', 'The endpoint published no models.') : ''
+    } catch (e) {
+      this.modelAddError = (e as Error).message
+      this.modelDiscoveryModels = []
+    } finally {
+      this.modelDiscoveryLoading = false
+    }
+  }
+
+  private toggleDiscoveryModel(id: string): void {
+    const selected: string[] = this.modelDiscoverySelected.slice()
+    const index: number = selected.indexOf(id)
+    if (index >= 0) {
+      selected.splice(index, 1)
+    } else {
+      selected.push(id)
+    }
+    this.modelDiscoverySelected = selected
+  }
+
+  private adoptDiscoveredModels(): void {
+    const drafts: ModelEditDraft[] = []
+    for (let i: number = 0; i < this.modelDiscoveryModels.length; i++) {
+      const model: ModelDiscoveredModel = this.modelDiscoveryModels[i]
+      if (model.id === undefined || this.modelDiscoverySelected.indexOf(model.id) < 0) {
+        continue
+      }
+      drafts.push({
+        originalId: '', id: model.id,
+        name: model.name !== undefined && model.name.length > 0 ? model.name : model.id,
+        contextWindow: model.contextWindow !== undefined ? model.contextWindow.toString() : '',
+        maxTokens: model.maxTokens !== undefined ? model.maxTokens.toString() : '',
+        inputText: (model.input === undefined || model.input.length === 0 || model.input.indexOf('text') >= 0),
+        inputImage: model.input !== undefined && model.input.indexOf('image') >= 0,
+        reasoningEnabled: false, reasoningWasExplicit: false, reasoningOriginalFalse: false,
+        reasoningTouched: false, reasoningLevels: [], reasoningValues: [],
+        badgeText: '', badgeTone: ''
+      })
+    }
+    if (drafts.length === 0) {
+      this.modelAddError = this.t('请至少选择一个模型。', 'Select at least one model.')
+      return
+    }
+    this.modelAddModels = drafts
+    this.modelAddError = ''
+  }
+
+  private async saveNewProvider(): Promise<void> {
+    const custom: boolean = this.modelAddMode === 'custom'
+    const provider: string = this.modelAddSelectedProvider.trim()
+    if (provider.length === 0) {
+      this.modelAddError = this.t('请选择或填写提供商 ID。', 'Choose or enter a provider ID.')
+      return
+    }
+    const profile: ModelProviderProfileDraft = {}
+    if (this.modelAddBaseURL.trim().length > 0) {
+      profile.baseURL = this.modelAddBaseURL.trim()
+    }
+    const models: ModelSettingModel[] = []
+    for (let i: number = 0; i < this.modelAddModels.length; i++) {
+      models.push(this.modelFromDraft(this.modelAddModels[i]))
+    }
+    if (models.length > 0) {
+      profile.models = models
+    }
+    if (custom) {
+      profile.displayName = this.modelAddDisplayName.trim().length > 0
+        ? this.modelAddDisplayName.trim() : provider
+      profile.api = this.modelAddApi
+      if (profile.baseURL === undefined || models.length === 0) {
+        this.modelAddError = this.t('自定义 API 需要基础地址和至少一个模型。',
+          'A custom API needs a base URL and at least one model.')
+        return
+      }
+    }
+    const expected: number = this.modelRevisions[PI_AI_SETTINGS_NS] !== undefined
+      ? this.modelRevisions[PI_AI_SETTINGS_NS] : 0
+    const payload: ModelProviderSavePayload = {
+      action: 'provider.save',
+      provider: provider,
+      mode: 'add',
+      custom: custom,
+      profile: profile,
+      expectedRevision: expected
+    }
+    this.modelAddError = ''
+    const ok: boolean = await this.runModelAction(JSON.stringify(payload))
+    if (!ok) {
+      this.modelAddError = this.modelActionError.length > 0
+        ? this.modelActionError : this.t('保存提供商失败。', 'Could not save the provider.')
+      return
+    }
+    const key: string = this.modelAddKey.trim()
+    if (key.length > 0) {
+      await this.saveProviderKey(provider, key)
+    }
+    this.settingsPage = 'models'
+    this.modelActionMessage = this.t('提供商已保存', 'Provider saved')
+  }
+
+  private async saveAuxiliary(selection: string | ModelSelection): Promise<void> {
+    const revision: number = this.modelAuxiliary.revision !== undefined ? this.modelAuxiliary.revision : 0
+    const payload: ModelAuxiliarySavePayload = {
+      action: 'auxiliary.save',
+      model: selection,
+      expectedRevision: revision
+    }
+    this.modelAuxSaving = true
+    const ok: boolean = await this.runModelAction(JSON.stringify(payload))
+    this.modelAuxSaving = false
+    if (ok) {
+      this.settingsPage = 'models'
+      this.modelActionMessage = this.t('辅助模型已保存', 'Auxiliary model saved')
+    }
   }
 
   private async refreshDevices(): Promise<void> {
@@ -6604,7 +7551,14 @@ struct Index {
         (this.online ? this.t('在线', 'Online') : this.t('离线', 'Offline'))
     }
     if (kind === 'version') {
-      return '0.5.0-alpha.6'
+      return '0.6.0-alpha.1'
+    }
+    if (kind === 'models') {
+      if (!this.modelsLoaded) {
+        return ''
+      }
+      const count: number = this.modelProviders.length
+      return this.t(count + ' 个提供商', count + (count === 1 ? ' provider' : ' providers'))
     }
     return ''
   }
@@ -6677,6 +7631,9 @@ struct Index {
       } else if (kind === 'help') {
         this.showAppearanceMenu = false
         this.settingsPage = 'help'
+      } else if (kind === 'models') {
+        this.showAppearanceMenu = false
+        this.openModelsPage()
       } else if (kind === 'refresh') {
         this.refreshBootstrap(false)
       } else if (kind === 'disconnect') {
@@ -6743,6 +7700,10 @@ struct Index {
         this.DevicesPage()
       } else if (this.settingsPage === 'help') {
         this.HelpPage()
+      } else if (this.settingsPage === 'models' || this.settingsPage === 'modelProvider' ||
+        this.settingsPage === 'modelsAdd' || this.settingsPage === 'modelsAux' ||
+        this.settingsPage === 'modelForm') {
+        this.SettingsModelsPage()
       } else {
         this.SettingsMain()
       }
@@ -6767,6 +7728,14 @@ struct Index {
           this.closeSettings()
         } else if (backKind === 'defaults') {
           this.settingsDefaultsBack()
+        } else if (backKind === 'models') {
+          this.settingsPage = 'models'
+          this.modelEditError = ''
+          this.modelActionError = ''
+        } else if (backKind === 'provider') {
+          this.settingsPage = 'modelProvider'
+        } else if (backKind === 'add') {
+          this.settingsPage = 'modelsAdd'
         } else {
           this.settingsPage = 'main'
           this.showAppearanceMenu = false
@@ -6886,6 +7855,1428 @@ struct Index {
     .edgeEffect(EdgeEffect.Spring)
   }
 
+  @Builder
+  ModelSectionTitle(titleZh: string, titleEn: string, top: number) {
+    Text(this.t(titleZh, titleEn))
+      .fontSize(this.fs(12))
+      .fontColor(this.pal().textMuted)
+      .width('100%')
+      .padding({ left: 14, top: top, bottom: 8 })
+  }
+
+  @Builder
+  ModelHint(textZh: string, textEn: string, tone: string) {
+    Text(this.t(textZh, textEn))
+      .fontSize(this.fs(11))
+      .lineHeight(this.fs(17))
+      .fontColor(tone === 'danger' ? this.pal().danger :
+        (tone === 'warning' ? this.pal().warning : this.pal().textMuted))
+      .width('100%')
+      .padding({ left: 14, right: 14, top: 6 })
+  }
+
+  @Builder
+  ModelPickRow(label: string, selected: boolean, kind: string) {
+    Row() {
+      Text(label)
+        .fontSize(this.fs(14))
+        .fontColor(this.pal().text)
+        .layoutWeight(1)
+      if (selected) {
+        this.AppIcon('check', 16, 'accent')
+      }
+    }
+    .width('100%')
+    .padding({ left: 14, right: 14, top: 11, bottom: 11 })
+    .backgroundColor(selected ? this.pal().accentSoft : '#00000000')
+    .onClick(() => {
+      if (kind.indexOf('reasoning:') === 0) {
+        this.toggleReasoningLevel(kind.substring(10))
+      } else if (kind.indexOf('retryCode:') === 0) {
+        this.toggleRetryCode(kind.substring(10))
+      } else if (kind.indexOf('discovery:') === 0) {
+        this.toggleDiscoveryModel(kind.substring(10))
+      } else if (kind.indexOf('protocol:') === 0) {
+        this.modelEditApi = kind.substring(9)
+      } else if (kind.indexOf('protocolAdd:') === 0) {
+        this.modelAddApi = kind.substring(12)
+      } else if (kind === 'aux:automatic') {
+        this.saveAuxiliary('automatic')
+      } else if (kind.indexOf('retry:') === 0) {
+        this.modelRetryMode = kind.substring(6)
+        this.modelRetryDirty = true
+        this.modelRetryError = ''
+      }
+    })
+  }
+
+  private toggleRetryCode(code: string): void {
+    const codes: string[] = this.modelRetryCodes.slice()
+    const index: number = codes.indexOf(code)
+    if (index >= 0) {
+      if (codes.length > 1) {
+        codes.splice(index, 1)
+      }
+    } else {
+      codes.push(code)
+    }
+    this.modelRetryCodes = codes
+    this.modelRetryDirty = true
+  }
+
+  private auxiliaryValueLabel(): string {
+    const value: string | ModelSelection | undefined = this.modelAuxiliary.value
+    if (value === undefined || typeof value === 'string') {
+      return this.t('自动选择', 'Automatic')
+    }
+    const selection: ModelSelection = value as ModelSelection
+    const name: string = this.findModelName(selection.provider, selection.model)
+    return selection.provider + ' · ' + (name.length > 0 ? name : selection.model)
+  }
+
+  private findModelName(provider: string, model: string): string {
+    const groups: ModelProviderGroup[] = this.modelCatalog.groups !== undefined ? this.modelCatalog.groups : []
+    for (let i: number = 0; i < groups.length; i++) {
+      if (groups[i].id !== provider) {
+        continue
+      }
+      const group: ModelProviderGroup = groups[i]
+      const listed: ModelCatalogModel[] | undefined = group.models
+      const models: ModelCatalogModel[] = listed !== undefined ? listed : []
+      for (let j: number = 0; j < models.length; j++) {
+        if (models[j].id === model) {
+          return models[j].name
+        }
+      }
+    }
+    return ''
+  }
+
+  @Builder
+  SettingsModelsPage() {
+    Column() {
+      if (this.settingsPage === 'modelProvider') {
+        this.ModelProviderPage()
+      } else if (this.settingsPage === 'modelsAdd') {
+        this.ModelsAddPage()
+      } else if (this.settingsPage === 'modelsAux') {
+        this.ModelsAuxPage()
+      } else if (this.settingsPage === 'modelForm') {
+        this.ModelFormPage()
+      } else {
+        this.ModelsListPage()
+      }
+    }
+    .width('100%')
+    .height('100%')
+    .backgroundColor(this.pal().settingsBg)
+  }
+
+  @Builder
+  ModelsListPage() {
+    Column() {
+      this.SettingsHeader('模型', 'Models', 'back')
+      if (this.modelsLoading) {
+        Row() {
+          LoadingProgress()
+            .width(18)
+            .height(18)
+            .color(this.pal().accent)
+          Text(this.t('读取模型设置…', 'Loading model settings…'))
+            .fontSize(this.fs(12))
+            .fontColor(this.pal().textSecondary)
+            .margin({ left: 8 })
+        }
+        .width('100%')
+        .constraintSize({ maxWidth: 620 })
+        .padding({ left: 24, right: 24, top: 4, bottom: 4 })
+      }
+      if (this.modelsError.length > 0) {
+        this.ModelHint(this.modelsError, this.modelsError, 'danger')
+      }
+      if (this.modelActionError.length > 0) {
+        this.ModelHint(this.modelActionError, this.modelActionError, 'danger')
+      }
+      if (this.modelSecurityError.length > 0) {
+        this.ModelHint(this.modelSecurityError, this.modelSecurityError, 'warning')
+      }
+      if (this.modelActionMessage.length > 0) {
+        Text(this.modelActionMessage)
+          .fontSize(this.fs(12))
+          .fontColor(this.pal().success)
+          .width('100%')
+          .constraintSize({ maxWidth: 620 })
+          .padding({ left: 24, right: 24, top: 6, bottom: 4 })
+      }
+      Scroll() {
+        Column() {
+          this.ModelSectionTitle('提供商', 'Providers', 8)
+          Column() {
+            ForEach(this.modelProviders, (row: ModelSettingProvider, index: number) => {
+              this.ModelProviderRow(row, index === this.modelProviders.length - 1)
+            }, (row: ModelSettingProvider): string => (row.provider !== undefined ? row.provider : '') +
+              ':' + (row.revision !== undefined ? row.revision : 0) +
+              ':' + (row.displayName !== undefined ? row.displayName : ''))
+          }
+          .width('100%')
+          .backgroundColor(this.pal().card)
+          .borderRadius(20)
+
+          if (this.modelProviders.length === 0 && !this.modelsLoading) {
+            this.ModelHint('当前 DSH 还没有配置任何模型提供商。',
+              'No model provider is configured in DSH yet.', 'muted')
+          }
+          if (this.modelAvailableProviders.length > 0 && this.modelsWritable && this.modelSecurityError.length === 0) {
+            this.ModelSectionTitle('添加', 'Add', 22)
+            Column() {
+              Row() {
+                this.AppIcon('plus_circle', 18, 'accent')
+                Text(this.t('添加模型提供商', 'Add a model provider'))
+                  .fontSize(this.fs(15))
+                  .fontColor(this.pal().accent)
+                  .margin({ left: 9 })
+                Blank()
+              }
+              .width('100%')
+              .padding({ left: 16, right: 12, top: 14, bottom: 14 })
+              .onClick(() => {
+                this.openAddProvider()
+              })
+            }
+            .width('100%')
+            .backgroundColor(this.pal().card)
+            .borderRadius(20)
+          }
+
+          if (this.modelAuxiliary.available === true) {
+            this.ModelSectionTitle('辅助模型', 'Auxiliary model', 22)
+            Column() {
+              Row() {
+                this.AppIcon('think', 18, 'primary')
+                Column() {
+                  Text(this.t('标题与后台任务使用', 'Used for titles and background tasks'))
+                    .fontSize(this.fs(14))
+                    .fontColor(this.pal().text)
+                  Text(this.auxiliaryValueLabel())
+                    .fontSize(this.fs(12))
+                    .fontColor(this.pal().textSecondary)
+                    .margin({ top: 3 })
+                }
+                .alignItems(HorizontalAlign.Start)
+                .layoutWeight(1)
+                .margin({ left: 9 })
+                this.AppIcon('chevron_right', 15, 'muted')
+              }
+              .width('100%')
+              .padding({ left: 16, right: 12, top: 13, bottom: 13 })
+              .onClick(() => {
+                this.settingsPage = 'modelsAux'
+              })
+            }
+            .width('100%')
+            .backgroundColor(this.pal().card)
+            .borderRadius(20)
+          }
+          if (!this.modelsWritable && this.modelsLoaded) {
+            this.ModelHint('当前 DSH 的模型设置为只读。',
+              'The model settings are read-only in this DSH.', 'warning')
+          }
+        }
+        .width('100%')
+        .constraintSize({ maxWidth: 620 })
+        .alignItems(HorizontalAlign.Center)
+        .padding({ left: 16, right: 16, top: 4, bottom: 28 })
+      }
+      .layoutWeight(1)
+      .align(Alignment.Top)
+      .width('100%')
+      .scrollBar(BarState.Off)
+      .edgeEffect(EdgeEffect.Spring)
+    }
+    .width('100%')
+    .height('100%')
+  }
+
+  @Builder
+  ModelProviderRow(row: ModelSettingProvider, last: boolean) {
+    Row() {
+      this.AppIcon(row.adapter === 'account' ? 'person' : 'think', 18, 'primary')
+      Column() {
+        Text(row.displayName !== undefined && row.displayName.length > 0
+          ? row.displayName : (row.provider !== undefined ? row.provider : ''))
+          .fontSize(this.fs(15))
+          .fontColor(this.pal().text)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+        Text(this.modelProviderSubtitle(row))
+          .fontSize(this.fs(11))
+          .lineHeight(this.fs(16))
+          .fontColor(row.error !== undefined && row.error.length > 0
+            ? this.pal().warning : this.pal().textMuted)
+          .maxLines(2)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .margin({ top: 3 })
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
+      .margin({ left: 9 })
+      if (row.editable === true) {
+        this.AppIcon('chevron_right', 15, 'muted')
+      }
+    }
+    .width('100%')
+    .padding({ left: 16, right: 12, top: 13, bottom: 13 })
+    .border({ width: { bottom: last ? 0 : 1 }, color: this.pal().borderSoft })
+    .onClick(() => {
+      this.openProviderEditor(row.provider !== undefined ? row.provider : '')
+    })
+  }
+
+  private modelProviderSubtitle(row: ModelSettingProvider): string {
+    const bits: string[] = []
+    const models: ModelSettingModel[] = row.models !== undefined ? row.models : []
+    bits.push(this.t(models.length + ' 个模型', models.length + (models.length === 1 ? ' model' : ' models')))
+    if (row.adapter === 'account') {
+      bits.push(this.t('账号登录', 'Account sign-in'))
+    } else if (row.keySupported === true) {
+      const credential: ModelCredentialStatus | null | undefined = row.credential
+      bits.push(credential !== null && credential !== undefined && credential.configured === true
+        ? this.t('密钥已配置', 'Key configured')
+        : this.t('需要密钥', 'Key required'))
+    }
+    if (row.isCustom === true) {
+      bits.push(this.t('自定义', 'Custom'))
+    }
+    if (row.error !== undefined && row.error.length > 0) {
+      bits.push(this.t('配置有错误', 'Configuration error'))
+    }
+    return bits.join(' · ')
+  }
+
+  @Builder
+  ModelProviderPage() {
+    Column() {
+      this.SettingsHeader(this.modelEditHeaderTitleZh(), this.modelEditHeaderTitleEn(), 'models')
+      Scroll() {
+        Column() {
+          if (this.modelActionError.length > 0) {
+            this.ModelHint(this.modelActionError, this.modelActionError, 'danger')
+          }
+          if (this.modelEditError.length > 0) {
+            this.ModelHint(this.modelEditError, this.modelEditError, 'danger')
+          }
+          if (this.modelSecurityError.length > 0) {
+            this.ModelHint(this.modelSecurityError, this.modelSecurityError, 'warning')
+          }
+          Column() {
+            this.ModelInfoRow('提供商 ID', 'Provider ID', this.modelEditingProvider)
+            this.ModelInfoRow('类型', 'Kind', this.modelProviderKindLabel())
+            this.ModelInfoRow('状态', 'Status', this.modelProviderStatusLabel())
+          }
+          .width('100%')
+          .backgroundColor(this.pal().card)
+          .borderRadius(20)
+          .margin({ top: 4 })
+
+          if (this.modelProviderKeyVisible()) {
+            this.ModelSectionTitle('API 密钥', 'API key', 22)
+            Column() {
+              if (this.modelKeyEditing) {
+                TextInput({ text: this.modelKeyDraft, placeholder: this.t('粘贴新的 API 密钥', 'Paste the new API key') })
+                  .id('model-key-input')
+                  .type(this.modelKeyVisible ? InputType.Normal : InputType.Password)
+                  .width('100%')
+                  .height(42)
+                  .fontSize(this.fs(14))
+                  .fontColor(this.pal().text)
+                  .placeholderColor(this.pal().textMuted)
+                  .backgroundColor(this.pal().surfaceSoft)
+                  .borderRadius(12)
+                  .padding({ left: 10, right: 10 })
+                  .onChange((next: string) => {
+                    this.modelKeyDraft = next
+                  })
+                Row() {
+                  Text(this.modelKeyVisible ? this.t('隐藏', 'Hide') : this.t('显示', 'Show'))
+                    .fontSize(this.fs(13))
+                    .fontColor(this.pal().textSecondary)
+                    .padding({ left: 4, right: 10, top: 9, bottom: 9 })
+                    .onClick(() => {
+                      this.modelKeyVisible = !this.modelKeyVisible
+                    })
+                  Blank()
+                  Text(this.t('取消', 'Cancel'))
+                    .fontSize(this.fs(13))
+                    .fontColor(this.pal().textSecondary)
+                    .padding({ left: 8, right: 10, top: 9, bottom: 9 })
+                    .onClick(() => {
+                      this.modelKeyEditing = false
+                      this.modelKeyDraft = ''
+                      this.modelKeyVisible = false
+                    })
+                  Text(this.modelsBusy ? this.t('保存中…', 'Saving…') : this.t('保存密钥', 'Save key'))
+                    .fontSize(this.fs(13))
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor(this.modelsBusy ? this.pal().textMuted : this.pal().accent)
+                    .padding({ left: 8, right: 4, top: 9, bottom: 9 })
+                    .onClick(() => {
+                      this.saveProviderKey(this.modelEditingProvider, this.modelKeyDraft)
+                    })
+                }
+                .width('100%')
+                .alignItems(VerticalAlign.Center)
+                .margin({ top: 2 })
+                this.ModelHint('密钥只会写入电脑上的 DSH 凭据库，不会显示或保存在手机上。',
+                  'The key is written only to DSH credentials on the computer; it is never shown or stored on this device.', 'muted')
+              } else {
+                Row() {
+                  Text(this.keyStateLabel(this.currentModelProvider()))
+                    .fontSize(this.fs(13))
+                    .fontColor(this.pal().textSecondary)
+                    .layoutWeight(1)
+                    .maxLines(2)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  Text(this.t('更换', 'Replace'))
+                    .fontSize(this.fs(13))
+                    .fontColor(this.pal().accent)
+                    .padding({ left: 8, right: 8, top: 8, bottom: 8 })
+                    .onClick(() => {
+                      this.modelKeyEditing = true
+                      this.modelKeyDraft = ''
+                      this.modelKeyVisible = false
+                    })
+                  if (this.modelCredentialConfigured()) {
+                    Text(this.t('清除', 'Clear'))
+                      .fontSize(this.fs(13))
+                      .fontColor(this.modelConfirmClearKey ? this.pal().danger : this.pal().textSecondary)
+                      .padding({ left: 8, right: 4, top: 8, bottom: 8 })
+                      .onClick(() => {
+                        if (this.modelConfirmClearKey) {
+                          this.clearProviderKey(this.modelEditingProvider)
+                        } else {
+                          this.modelConfirmClearKey = true
+                        }
+                      })
+                  }
+                }
+                .width('100%')
+                .alignItems(VerticalAlign.Center)
+                if (this.modelConfirmClearKey) {
+                  this.ModelHint('再次点击“清除”即删除电脑上的这把密钥。',
+                    'Tap Clear again to delete this key from the computer.', 'warning')
+                }
+              }
+              if (this.currentModelProvider().nativeAuthEnv !== undefined &&
+                (this.currentModelProvider().nativeAuthEnv as string[]).length > 0) {
+                this.ModelHint('也支持环境变量：' + (this.currentModelProvider().nativeAuthEnv as string[]).join(', '),
+                  'Environment fallback: ' + (this.currentModelProvider().nativeAuthEnv as string[]).join(', '), 'muted')
+              }
+            }
+            .width('100%')
+            .backgroundColor(this.pal().card)
+            .borderRadius(20)
+            .padding({ top: 10, bottom: 10 })
+          }
+
+          if (this.currentModelProvider().adapter !== 'account') {
+            this.ModelSectionTitle('端点', 'Endpoint', 22)
+            Column() {
+              Text(this.t('基础地址', 'Base URL'))
+                .fontSize(this.fs(12))
+                .fontColor(this.pal().textSecondary)
+                .width('100%')
+              TextInput({
+                text: this.modelEditBaseURL,
+                placeholder: this.currentModelProvider().defaultBaseURL !== undefined &&
+                  (this.currentModelProvider().defaultBaseURL as string).length > 0
+                  ? this.currentModelProvider().defaultBaseURL as string
+                  : this.t('留空使用默认端点', 'Leave empty to use the default endpoint')
+              })
+                .id('model-base-url')
+                .width('100%')
+                .height(42)
+                .margin({ top: 6 })
+                .fontSize(this.fs(14))
+                .fontColor(this.pal().text)
+                .placeholderColor(this.pal().textMuted)
+                .backgroundColor(this.pal().surfaceSoft)
+                .borderRadius(12)
+                .padding({ left: 10, right: 10 })
+                .onChange((next: string) => {
+                  this.modelEditBaseURL = next
+                })
+              if (this.currentModelProvider().isCustom === true) {
+                Text(this.t('显示名称', 'Display name'))
+                  .fontSize(this.fs(12))
+                  .fontColor(this.pal().textSecondary)
+                  .width('100%')
+                  .margin({ top: 12 })
+                TextInput({ text: this.modelEditDisplayName, placeholder: this.modelEditingProvider })
+                  .width('100%')
+                  .height(42)
+                  .margin({ top: 6 })
+                  .fontSize(this.fs(14))
+                  .fontColor(this.pal().text)
+                  .placeholderColor(this.pal().textMuted)
+                  .backgroundColor(this.pal().surfaceSoft)
+                  .borderRadius(12)
+                  .padding({ left: 10, right: 10 })
+                  .onChange((next: string) => {
+                    this.modelEditDisplayName = next
+                  })
+                Text(this.t('API 协议', 'API protocol'))
+                  .fontSize(this.fs(12))
+                  .fontColor(this.pal().textSecondary)
+                  .width('100%')
+                  .margin({ top: 12 })
+                Column() {
+                  ForEach(this.modelProtocols, (protocol: string) => {
+                    this.ModelPickRow(protocol, this.modelEditApi === protocol,
+                      'protocol:' + protocol)
+                  }, (protocol: string): string => protocol)
+                }
+                .width('100%')
+                .margin({ top: 6 })
+                .backgroundColor(this.pal().surfaceSoft)
+                .borderRadius(12)
+              }
+            }
+            .width('100%')
+            .backgroundColor(this.pal().card)
+            .borderRadius(20)
+            .padding({ left: 14, right: 14, top: 12, bottom: 14 })
+          }
+
+          this.ModelSectionTitle('模型', 'Models', 22)
+          Column() {
+            ForEach(this.modelEditModels, (model: ModelEditDraft, index: number) => {
+              this.ModelDraftRow(model, index, 'provider')
+            }, (model: ModelEditDraft, index: number): string =>
+              (model.originalId.length > 0 ? model.originalId : model.id) + ':' + index.toString())
+            Row() {
+              this.AppIcon('plus_circle', 16, 'accent')
+              Text(this.t('添加模型', 'Add model'))
+                .fontSize(this.fs(13))
+                .fontColor(this.pal().accent)
+                .margin({ left: 6 })
+              Blank()
+              if (this.currentModelProvider().modelsExplicit === true && !this.modelModelsReset) {
+                Text(this.t('恢复默认', 'Reset to default'))
+                  .fontSize(this.fs(12))
+                  .fontColor(this.pal().textSecondary)
+                  .padding({ left: 8, right: 4, top: 6, bottom: 6 })
+                  .onClick(() => {
+                    this.modelModelsReset = true
+                    this.modelModelsDirty = true
+                    this.modelEditError = ''
+                  })
+              }
+            }
+            .width('100%')
+            .padding({ left: 14, right: 14, top: 10, bottom: 10 })
+            .onClick(() => {
+              this.openModelForm('provider', -1)
+            })
+          }
+          .width('100%')
+          .backgroundColor(this.pal().card)
+          .borderRadius(20)
+          if (this.modelModelsReset) {
+            this.ModelHint('保存后会恢复为安装目录提供的默认模型列表。',
+              'Saving restores the default model list from the installed catalog.', 'warning')
+          }
+
+          if (this.modelRetryModeShown()) {
+            this.ModelSectionTitle('重试策略', 'Retry policy', 22)
+            Column() {
+              this.ModelPickRow(this.t('继承默认', 'Inherit'), this.modelRetryMode === 'inherit', 'retry:inherit')
+              this.ModelPickRow(this.t('仅临时错误', 'Transient errors only'),
+                this.modelRetryMode === 'normal', 'retry:normal')
+              this.ModelPickRow(this.t('所有错误', 'All errors'), this.modelRetryMode === 'always', 'retry:always')
+            }
+            .width('100%')
+            .backgroundColor(this.pal().card)
+            .borderRadius(20)
+          }
+          if (this.modelRetryMode !== 'inherit') {
+            Column() {
+              if (this.modelRetryMode === 'normal') {
+                this.ModelNumberField('最大重试次数', 'Max retries', this.modelRetryMaxRetries, 'retryMaxRetries')
+              }
+              this.ModelNumberField('初始延迟（毫秒）', 'Initial delay (ms)', this.modelRetryInitialDelay, 'retryInitialDelay')
+              this.ModelNumberField('最大延迟（毫秒）', 'Max delay (ms)', this.modelRetryMaxDelay, 'retryMaxDelay')
+              this.ModelNumberField('抖动比例（0–1）', 'Jitter (0–1)', this.modelRetryJitter, 'retryJitter')
+              if (this.modelRetryMode === 'normal') {
+                this.ModelSectionTitle('可重试错误码', 'Retryable codes', 14)
+                Column() {
+                  ForEach(this.modelRetryableCodes, (code: string) => {
+                    this.ModelPickRow(code, this.modelRetryCodes.indexOf(code) >= 0, 'retryCode:' + code)
+                  }, (code: string): string => code)
+                }
+                .width('100%')
+                .backgroundColor(this.pal().surfaceSoft)
+                .borderRadius(12)
+                Text(this.t('自定义错误码（逗号分隔）', 'Custom codes (comma separated)'))
+                  .fontSize(this.fs(12))
+                  .fontColor(this.pal().textSecondary)
+                  .width('100%')
+                  .margin({ top: 12 })
+                TextInput({ text: this.modelRetryCustomCodes, placeholder: 'MY_CODE, OTHER_CODE' })
+                  .width('100%')
+                  .height(40)
+                  .margin({ top: 6 })
+                  .fontSize(this.fs(13))
+                  .fontColor(this.pal().text)
+                  .placeholderColor(this.pal().textMuted)
+                  .backgroundColor(this.pal().surfaceSoft)
+                  .borderRadius(12)
+                  .padding({ left: 10, right: 10 })
+                  .onChange((next: string) => {
+                    this.modelRetryCustomCodes = next
+                    this.modelRetryDirty = true
+                  })
+              }
+              if (this.modelRetryError.length > 0) {
+                this.ModelHint(this.modelRetryError, this.modelRetryError, 'danger')
+              }
+            }
+            .width('100%')
+            .backgroundColor(this.pal().card)
+            .borderRadius(20)
+            .padding({ left: 14, right: 14, top: 10, bottom: 14 })
+          }
+
+          if (this.currentModelProvider().removable === true) {
+            this.ModelSectionTitle('危险操作', 'Danger zone', 22)
+            Column() {
+              Row() {
+                Text(this.modelConfirmRemoveProvider ? this.t('再次点击确认移除', 'Tap again to confirm removal')
+                  : this.t('移除这个提供商', 'Remove this provider'))
+                  .fontSize(this.fs(14))
+                  .fontColor(this.pal().danger)
+                Blank()
+              }
+              .width('100%')
+              .padding({ left: 16, right: 12, top: 14, bottom: 14 })
+              .onClick(() => {
+                if (this.modelConfirmRemoveProvider) {
+                  this.removeProvider(this.modelEditingProvider)
+                } else {
+                  this.modelConfirmRemoveProvider = true
+                }
+              })
+            }
+            .width('100%')
+            .backgroundColor(this.pal().card)
+            .borderRadius(20)
+            this.ModelHint('只会移除 DSH 中的这个提供商配置，不会删除安装目录或历史会话。',
+              'Only this provider configuration is removed; the installed catalog and history stay.', 'muted')
+          }
+          if (this.modelEditError.length > 0) {
+            this.ModelHint(this.modelEditError, this.modelEditError, 'danger')
+          }
+        }
+        .width('100%')
+        .constraintSize({ maxWidth: 620 })
+        .alignItems(HorizontalAlign.Center)
+        .padding({ left: 16, right: 16, top: 4, bottom: 24 })
+      }
+      .layoutWeight(1)
+      .align(Alignment.Top)
+      .width('100%')
+      .scrollBar(BarState.Off)
+      .edgeEffect(EdgeEffect.Spring)
+      if (this.currentModelProvider().editable === true && this.modelSecurityError.length === 0) {
+        Row() {
+          Text(this.modelsBusy ? this.t('保存中…', 'Saving…') : this.t('保存', 'Save'))
+            .fontSize(this.fs(15))
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.modelsBusy ? this.pal().textMuted : this.pal().onAccent)
+            .textAlign(TextAlign.Center)
+            .layoutWeight(1)
+            .height(44)
+            .backgroundColor(this.modelsBusy ? this.pal().switchOff : this.pal().accent)
+            .borderRadius(14)
+            .onClick(() => {
+              if (!this.modelsBusy) {
+                this.saveProviderDraft(this.currentModelProvider(), this.modelEditingProvider)
+              }
+            })
+        }
+        .width('100%')
+        .constraintSize({ maxWidth: 620 })
+        .padding({ left: 16, right: 16, top: 8, bottom: 14 })
+      }
+    }
+    .width('100%')
+    .height('100%')
+  }
+
+  private currentModelProvider(): ModelSettingProvider {
+    const row: ModelSettingProvider | undefined = this.providerFor(this.modelEditingProvider)
+    if (row !== undefined) {
+      return row
+    }
+    return {}
+  }
+
+  private modelEditHeaderTitleZh(): string {
+    const row: ModelSettingProvider = this.currentModelProvider()
+    return row.displayName !== undefined && row.displayName.length > 0 ? row.displayName : this.modelEditingProvider
+  }
+
+  private modelEditHeaderTitleEn(): string {
+    return this.modelEditHeaderTitleZh()
+  }
+
+  private modelProviderKindLabel(): string {
+    const row: ModelSettingProvider = this.currentModelProvider()
+    if (row.adapter === 'account') {
+      return this.t('DSH 账号', 'DSH account')
+    }
+    if (row.adapter === 'deepseek') {
+      return this.t('内置 DeepSeek API', 'Built-in DeepSeek API')
+    }
+    if (row.isCustom === true) {
+      return this.t('自定义 API', 'Custom API')
+    }
+    return this.t('内置提供商', 'Built-in provider')
+  }
+
+  private modelProviderStatusLabel(): string {
+    const row: ModelSettingProvider = this.currentModelProvider()
+    if (row.error !== undefined && row.error.length > 0) {
+      return this.t('配置有错误', 'Configuration error')
+    }
+    return row.active === true ? this.t('已启用', 'Active') : this.t('已配置', 'Configured')
+  }
+
+  private modelProviderKeyVisible(): boolean {
+    const row: ModelSettingProvider = this.currentModelProvider()
+    return row.adapter !== 'account' && row.keySupported === true
+  }
+
+  private modelCredentialConfigured(): boolean {
+    const row: ModelSettingProvider = this.currentModelProvider()
+    return row.credential !== undefined && row.credential !== null && row.credential.configured === true
+  }
+
+  private modelRetryModeShown(): boolean {
+    const row: ModelSettingProvider = this.currentModelProvider()
+    return row.adapter === 'pi-ai' || row.adapter === 'deepseek'
+  }
+
+  @Builder
+  ModelInfoRow(labelZh: string, labelEn: string, value: string) {
+    Row() {
+      Text(this.t(labelZh, labelEn))
+        .fontSize(this.fs(14))
+        .fontColor(this.pal().text)
+      Blank()
+      Text(value)
+        .fontSize(this.fs(13))
+        .fontColor(this.pal().textSecondary)
+        .maxLines(2)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .constraintSize({ maxWidth: '60%' })
+        .textAlign(TextAlign.End)
+    }
+    .width('100%')
+    .padding({ left: 16, right: 16, top: 12, bottom: 12 })
+    .border({ width: { bottom: 1 }, color: this.pal().borderSoft })
+  }
+
+  @Builder
+  ModelNumberField(labelZh: string, labelEn: string, value: string, kind: string) {
+    Column() {
+      Text(this.t(labelZh, labelEn))
+        .fontSize(this.fs(12))
+        .fontColor(this.pal().textSecondary)
+        .width('100%')
+      TextInput({ text: value, placeholder: '' })
+        .type(InputType.Number)
+        .width('100%')
+        .height(40)
+        .margin({ top: 6 })
+        .fontSize(this.fs(13))
+        .fontColor(this.pal().text)
+        .backgroundColor(this.pal().surfaceSoft)
+        .borderRadius(12)
+        .padding({ left: 10, right: 10 })
+        .onChange((next: string) => {
+          if (kind === 'retryMaxRetries') {
+            this.modelRetryMaxRetries = next
+          } else if (kind === 'retryInitialDelay') {
+            this.modelRetryInitialDelay = next
+          } else if (kind === 'retryMaxDelay') {
+            this.modelRetryMaxDelay = next
+          } else if (kind === 'retryJitter') {
+            this.modelRetryJitter = next
+          }
+          this.modelRetryDirty = true
+        })
+    }
+    .width('100%')
+    .margin({ top: 10 })
+  }
+
+  @Builder
+  ModelDraftRow(model: ModelEditDraft, index: number, context: string) {
+    Row() {
+      Column() {
+        Text(model.name.length > 0 ? model.name : model.id)
+          .fontSize(this.fs(14))
+          .fontColor(this.pal().text)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+        Text(this.modelDraftSubtitle(model))
+          .fontSize(this.fs(11))
+          .fontColor(this.pal().textMuted)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .margin({ top: 3 })
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
+      this.AppIcon('chevron_right', 15, 'muted')
+    }
+    .width('100%')
+    .padding({ left: 14, right: 12, top: 11, bottom: 11 })
+    .border({ width: { bottom: 1 }, color: this.pal().borderSoft })
+    .onClick(() => {
+      this.openModelForm(context, index)
+    })
+  }
+
+  private modelDraftSubtitle(model: ModelEditDraft): string {
+    const bits: string[] = [model.id]
+    if (model.contextWindow.length > 0) {
+      bits.push('Ctx ' + model.contextWindow)
+    }
+    if (model.maxTokens.length > 0) {
+      bits.push('Max ' + model.maxTokens)
+    }
+    if (model.inputImage) {
+      bits.push(this.t('图片', 'Image'))
+    }
+    if (model.reasoningEnabled) {
+      bits.push(this.t('推理', 'Reasoning'))
+    }
+    return bits.join(' · ')
+  }
+
+  @Builder
+  ModelFormPage() {
+    Column() {
+      this.SettingsHeader('模型选项', 'Model options', this.modelFormContext === 'add' ? 'add' : 'provider')
+      Scroll() {
+        Column() {
+          Column() {
+            this.ModelLabeledInput('模型 ID', 'Model ID', this.modelFormId, 'modelId', true)
+            this.ModelLabeledInput('显示名称', 'Display name', this.modelFormName, 'modelName', false)
+            this.ModelLabeledInput('上下文窗口', 'Context window', this.modelFormContextWindow, 'contextWindow', false)
+            this.ModelLabeledInput('最大输出 token', 'Max output tokens', this.modelFormMaxTokens, 'maxTokens', false)
+            Row() {
+              Text(this.t('输入类型', 'Input types'))
+                .fontSize(this.fs(12))
+                .fontColor(this.pal().textSecondary)
+                .layoutWeight(1)
+              Text('text')
+                .fontSize(this.fs(13))
+                .fontColor(this.modelFormInputText ? this.pal().accent : this.pal().textMuted)
+                .padding({ left: 8, right: 8, top: 6, bottom: 6 })
+                .onClick(() => {
+                  this.modelFormInputText = !this.modelFormInputText
+                })
+              Text('image')
+                .fontSize(this.fs(13))
+                .fontColor(this.modelFormInputImage ? this.pal().accent : this.pal().textMuted)
+                .padding({ left: 8, right: 4, top: 6, bottom: 6 })
+                .onClick(() => {
+                  this.modelFormInputImage = !this.modelFormInputImage
+                })
+            }
+            .width('100%')
+            .margin({ top: 12 })
+            .alignItems(VerticalAlign.Center)
+          }
+          .width('100%')
+          .backgroundColor(this.pal().card)
+          .borderRadius(20)
+          .padding({ left: 14, right: 14, top: 6, bottom: 14 })
+
+          if (this.currentModelProvider().adapter === 'pi-ai') {
+            this.ModelSectionTitle('推理等级', 'Reasoning levels', 22)
+            Column() {
+              Row() {
+                Text(this.t('为该模型启用推理等级', 'Enable reasoning levels for this model'))
+                  .fontSize(this.fs(14))
+                  .fontColor(this.pal().text)
+                  .layoutWeight(1)
+                Toggle({ type: ToggleType.Switch, isOn: this.modelFormReasoningEnabled })
+                  .onChange((on: boolean) => {
+                    this.modelFormReasoningEnabled = on
+                    this.modelFormReasoningTouched = true
+                  })
+              }
+              .width('100%')
+              .padding({ left: 14, right: 14, top: 10, bottom: 10 })
+              .alignItems(VerticalAlign.Center)
+              if (this.modelFormReasoningEnabled) {
+                ForEach(this.modelReasoningLevels, (level: string) => {
+                  this.ModelPickRow(level, this.modelFormHasReasoningLevel(level), 'reasoning:' + level)
+                }, (level: string): string => level)
+                Text(this.t('参数值', 'Parameter values'))
+                  .fontSize(this.fs(12))
+                  .fontColor(this.pal().textSecondary)
+                  .width('100%')
+                  .padding({ left: 14, right: 14, top: 10, bottom: 4 })
+                ForEach(this.modelFormReasoningRows, (rowModel: ModelReasoningEditRow) => {
+                  Row() {
+                    Text(rowModel.level)
+                      .fontSize(this.fs(13))
+                      .fontColor(this.pal().text)
+                      .width(80)
+                    TextInput({ text: rowModel.value, placeholder: this.t('留空则不发送', 'Leave empty to omit') })
+                      .layoutWeight(1)
+                      .height(36)
+                      .fontSize(this.fs(13))
+                      .fontColor(this.pal().text)
+                      .placeholderColor(this.pal().textMuted)
+                      .backgroundColor(this.pal().surfaceSoft)
+                      .borderRadius(10)
+                      .padding({ left: 8, right: 8 })
+                      .onChange((next: string) => {
+                        this.updateReasoningValue(rowModel.level, next)
+                      })
+                  }
+                  .width('100%')
+                  .padding({ left: 14, right: 14, top: 4, bottom: 4 })
+                  .alignItems(VerticalAlign.Center)
+                }, (rowModel: ModelReasoningEditRow): string => rowModel.level)
+              }
+            }
+            .width('100%')
+            .backgroundColor(this.pal().card)
+            .borderRadius(20)
+            .padding({ bottom: 10 })
+          }
+          if (this.modelFormError.length > 0) {
+            this.ModelHint(this.modelFormError, this.modelFormError, 'danger')
+          }
+          if (this.modelFormContext === 'provider' && this.modelEditModels.length > 1 &&
+            this.modelFormIndex >= 0) {
+            Column() {
+              Row() {
+                Text(this.t('删除这个模型', 'Delete this model'))
+                  .fontSize(this.fs(14))
+                  .fontColor(this.pal().danger)
+                Blank()
+              }
+              .width('100%')
+              .padding({ left: 16, right: 12, top: 13, bottom: 13 })
+              .onClick(() => {
+                this.deleteModelDraft(this.modelFormIndex)
+                this.settingsPage = 'modelProvider'
+              })
+            }
+            .width('100%')
+            .backgroundColor(this.pal().card)
+            .borderRadius(20)
+            .margin({ top: 12 })
+          }
+        }
+        .width('100%')
+        .constraintSize({ maxWidth: 620 })
+        .alignItems(HorizontalAlign.Center)
+        .padding({ left: 16, right: 16, top: 4, bottom: 24 })
+      }
+      .layoutWeight(1)
+      .align(Alignment.Top)
+      .width('100%')
+      .scrollBar(BarState.Off)
+      .edgeEffect(EdgeEffect.Spring)
+      Row() {
+        Text(this.t('保存', 'Save'))
+          .fontSize(this.fs(15))
+          .fontWeight(FontWeight.Medium)
+          .fontColor(this.pal().onAccent)
+          .textAlign(TextAlign.Center)
+          .layoutWeight(1)
+          .height(44)
+          .backgroundColor(this.pal().accent)
+          .borderRadius(14)
+          .onClick(() => {
+            this.saveModelForm()
+          })
+      }
+      .width('100%')
+      .constraintSize({ maxWidth: 620 })
+      .padding({ left: 16, right: 16, top: 8, bottom: 14 })
+    }
+    .width('100%')
+    .height('100%')
+  }
+
+  private modelFormHasReasoningLevel(level: string): boolean {
+    for (let i: number = 0; i < this.modelFormReasoningRows.length; i++) {
+      if (this.modelFormReasoningRows[i].level === level) {
+        return true
+      }
+    }
+    return false
+  }
+
+  private updateReasoningValue(level: string, value: string): void {
+    const rows: ModelReasoningEditRow[] = []
+    for (let i: number = 0; i < this.modelFormReasoningRows.length; i++) {
+      const current: ModelReasoningEditRow = this.modelFormReasoningRows[i]
+      rows.push({ level: current.level, value: current.level === level ? value : current.value })
+    }
+    this.modelFormReasoningRows = rows
+    this.modelFormReasoningTouched = true
+  }
+
+  @Builder
+  ModelLabeledInput(labelZh: string, labelEn: string, value: string, kind: string, required: boolean) {
+    Column() {
+      Row() {
+        Text(this.t(labelZh, labelEn))
+          .fontSize(this.fs(12))
+          .fontColor(this.pal().textSecondary)
+        if (required) {
+          Text(' *')
+            .fontSize(this.fs(12))
+            .fontColor(this.pal().danger)
+        }
+      }
+      .width('100%')
+      TextInput({ text: value, placeholder: '' })
+        .width('100%')
+        .height(40)
+        .margin({ top: 5 })
+        .fontSize(this.fs(13))
+        .fontColor(this.pal().text)
+        .backgroundColor(this.pal().surfaceSoft)
+        .borderRadius(12)
+        .padding({ left: 10, right: 10 })
+        .onChange((next: string) => {
+          if (kind === 'modelId') {
+            this.modelFormId = next
+          } else if (kind === 'modelName') {
+            this.modelFormName = next
+          } else if (kind === 'contextWindow') {
+            this.modelFormContextWindow = next
+          } else if (kind === 'maxTokens') {
+            this.modelFormMaxTokens = next
+          }
+        })
+    }
+    .width('100%')
+    .margin({ top: 8 })
+  }
+
+  @Builder
+  ModelsAddPage() {
+    Column() {
+      this.SettingsHeader('添加提供商', 'Add provider', 'models')
+      Scroll() {
+        Column() {
+          Row() {
+            Text(this.t('第三方模型提供商', 'Third-party provider'))
+              .fontSize(this.fs(13))
+              .fontWeight(this.modelAddMode === 'third-party' ? FontWeight.Medium : FontWeight.Regular)
+              .fontColor(this.modelAddMode === 'third-party' ? this.pal().onAccent : this.pal().text)
+              .textAlign(TextAlign.Center)
+              .layoutWeight(1)
+              .height(36)
+              .backgroundColor(this.modelAddMode === 'third-party' ? this.pal().accent : '#00000000')
+              .borderRadius(10)
+              .onClick(() => {
+                this.modelAddMode = 'third-party'
+                this.modelAddError = ''
+              })
+            Text(this.t('自定义模型 API', 'Custom model API'))
+              .fontSize(this.fs(13))
+              .fontWeight(this.modelAddMode === 'custom' ? FontWeight.Medium : FontWeight.Regular)
+              .fontColor(this.modelAddMode === 'custom' ? this.pal().onAccent : this.pal().text)
+              .textAlign(TextAlign.Center)
+              .layoutWeight(1)
+              .height(36)
+              .backgroundColor(this.modelAddMode === 'custom' ? this.pal().accent : '#00000000')
+              .borderRadius(10)
+              .onClick(() => {
+                this.modelAddMode = 'custom'
+                this.modelAddError = ''
+              })
+          }
+          .width('100%')
+          .padding(4)
+          .backgroundColor(this.pal().surfaceSoft)
+          .borderRadius(12)
+          .margin({ top: 4 })
+
+          if (this.modelAddMode === 'third-party') {
+            TextInput({ text: this.modelAddSearch, placeholder: this.t('搜索提供商', 'Search providers') })
+              .id('model-add-search')
+              .width('100%')
+              .height(38)
+              .margin({ top: 12 })
+              .fontSize(this.fs(13))
+              .fontColor(this.pal().text)
+              .placeholderColor(this.pal().textMuted)
+              .backgroundColor(this.pal().surfaceSoft)
+              .borderRadius(12)
+              .padding({ left: 10, right: 10 })
+              .onChange((next: string) => {
+                this.modelAddSearch = next
+              })
+            Column() {
+              ForEach(this.filteredAvailableProviders(), (option: ModelProviderOption) => {
+                Row() {
+                  Text(option.displayName !== undefined && option.displayName.length > 0
+                    ? option.displayName : (option.provider !== undefined ? option.provider : ''))
+                    .fontSize(this.fs(14))
+                    .fontColor(this.pal().text)
+                    .layoutWeight(1)
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  if (this.modelAddSelectedProvider === option.provider) {
+                    this.AppIcon('check', 16, 'accent')
+                  }
+                }
+                .width('100%')
+                .padding({ left: 14, right: 14, top: 11, bottom: 11 })
+                .backgroundColor(this.modelAddSelectedProvider === option.provider
+                  ? this.pal().accentSoft : '#00000000')
+                .onClick(() => {
+                  this.selectAvailableProvider(option.provider !== undefined ? option.provider : '')
+                })
+              }, (option: ModelProviderOption): string => option.provider !== undefined ? option.provider : '')
+            }
+            .width('100%')
+            .backgroundColor(this.pal().card)
+            .borderRadius(20)
+            .margin({ top: 12 })
+            .constraintSize({ maxHeight: 300 })
+            .clip(true)
+            Row() {
+              Text(this.t('读取可用模型', 'Fetch available models'))
+                .fontSize(this.fs(13))
+                .fontColor(this.modelDiscoveryLoading ? this.pal().textMuted : this.pal().accent)
+                .layoutWeight(1)
+              if (this.modelDiscoveryLoading) {
+                LoadingProgress()
+                  .width(16)
+                  .height(16)
+                  .color(this.pal().accent)
+              }
+            }
+            .width('100%')
+            .padding({ left: 16, right: 16, top: 12, bottom: 12 })
+            .backgroundColor(this.pal().card)
+            .borderRadius(20)
+            .margin({ top: 12 })
+            .onClick(() => {
+              if (!this.modelDiscoveryLoading) {
+                this.discoverModelCandidates()
+              }
+            })
+          } else {
+            Column() {
+              Text(this.t('提供商 ID', 'Provider ID'))
+                .fontSize(this.fs(12))
+                .fontColor(this.pal().textSecondary)
+                .width('100%')
+              TextInput({ text: this.modelAddSelectedProvider, placeholder: 'my-gateway' })
+                .id('model-add-provider')
+                .width('100%')
+                .height(40)
+                .margin({ top: 5 })
+                .fontSize(this.fs(13))
+                .fontColor(this.pal().text)
+                .placeholderColor(this.pal().textMuted)
+                .backgroundColor(this.pal().surfaceSoft)
+                .borderRadius(12)
+                .padding({ left: 10, right: 10 })
+                .onChange((next: string) => {
+                  this.modelAddSelectedProvider = next
+                })
+              Text(this.t('显示名称', 'Display name'))
+                .fontSize(this.fs(12))
+                .fontColor(this.pal().textSecondary)
+                .width('100%')
+                .margin({ top: 12 })
+              TextInput({ text: this.modelAddDisplayName, placeholder: '' })
+                .width('100%')
+                .height(40)
+                .margin({ top: 5 })
+                .fontSize(this.fs(13))
+                .fontColor(this.pal().text)
+                .backgroundColor(this.pal().surfaceSoft)
+                .borderRadius(12)
+                .padding({ left: 10, right: 10 })
+                .onChange((next: string) => {
+                  this.modelAddDisplayName = next
+                })
+              Text(this.t('基础地址', 'Base URL'))
+                .fontSize(this.fs(12))
+                .fontColor(this.pal().textSecondary)
+                .width('100%')
+                .margin({ top: 12 })
+              TextInput({ text: this.modelAddBaseURL, placeholder: 'https://gateway.example/v1' })
+                .id('model-add-base-url')
+                .width('100%')
+                .height(40)
+                .margin({ top: 5 })
+                .fontSize(this.fs(13))
+                .fontColor(this.pal().text)
+                .placeholderColor(this.pal().textMuted)
+                .backgroundColor(this.pal().surfaceSoft)
+                .borderRadius(12)
+                .padding({ left: 10, right: 10 })
+                .onChange((next: string) => {
+                  this.modelAddBaseURL = next
+                })
+              Text(this.t('API 协议', 'API protocol'))
+                .fontSize(this.fs(12))
+                .fontColor(this.pal().textSecondary)
+                .width('100%')
+                .margin({ top: 12 })
+              Column() {
+                ForEach(this.modelProtocols, (protocol: string) => {
+                  this.ModelPickRow(protocol, this.modelAddApi === protocol, 'protocolAdd:' + protocol)
+                }, (protocol: string): string => protocol)
+              }
+              .width('100%')
+              .margin({ top: 6 })
+              .backgroundColor(this.pal().surfaceSoft)
+              .borderRadius(12)
+              Text(this.t('API 密钥', 'API key'))
+                .fontSize(this.fs(12))
+                .fontColor(this.pal().textSecondary)
+                .width('100%')
+                .margin({ top: 12 })
+              TextInput({ text: this.modelAddKey, placeholder: this.t('可留空稍后再填', 'Can be left empty for now') })
+                .id('model-add-key')
+                .type(this.modelAddKeyVisible ? InputType.Normal : InputType.Password)
+                .width('100%')
+                .height(40)
+                .margin({ top: 5 })
+                .fontSize(this.fs(13))
+                .fontColor(this.pal().text)
+                .placeholderColor(this.pal().textMuted)
+                .backgroundColor(this.pal().surfaceSoft)
+                .borderRadius(12)
+                .padding({ left: 10, right: 10 })
+                .onChange((next: string) => {
+                  this.modelAddKey = next
+                })
+              Text(this.modelAddKeyVisible ? this.t('隐藏密钥', 'Hide key') : this.t('显示密钥', 'Show key'))
+                .fontSize(this.fs(12))
+                .fontColor(this.pal().textSecondary)
+                .padding({ top: 6, bottom: 2 })
+                .onClick(() => {
+                  this.modelAddKeyVisible = !this.modelAddKeyVisible
+                })
+              this.ModelHint('密钥只在加密通道中发送到电脑，不会保存在手机上。',
+                'The key travels only over the encrypted channel and is never stored on this device.', 'muted')
+            }
+            .width('100%')
+            .backgroundColor(this.pal().card)
+            .borderRadius(20)
+            .padding({ left: 14, right: 14, top: 12, bottom: 14 })
+            .margin({ top: 12 })
+            Row() {
+              Text(this.t('读取可用模型', 'Fetch available models'))
+                .fontSize(this.fs(13))
+                .fontColor(this.modelDiscoveryLoading ? this.pal().textMuted : this.pal().accent)
+                .layoutWeight(1)
+              if (this.modelDiscoveryLoading) {
+                LoadingProgress()
+                  .width(16)
+                  .height(16)
+                  .color(this.pal().accent)
+              }
+            }
+            .width('100%')
+            .padding({ left: 16, right: 16, top: 12, bottom: 12 })
+            .backgroundColor(this.pal().card)
+            .borderRadius(20)
+            .margin({ top: 12 })
+            .onClick(() => {
+              if (!this.modelDiscoveryLoading) {
+                this.discoverModelCandidates()
+              }
+            })
+          }
+
+          if (this.modelDiscoveryModels.length > 0) {
+            this.ModelSectionTitle('可用模型', 'Available models', 22)
+            Column() {
+              ForEach(this.modelDiscoveryModels, (model: ModelDiscoveredModel) => {
+                Row() {
+                  Text(model.id !== undefined ? model.id : '')
+                    .fontSize(this.fs(13))
+                    .fontColor(this.pal().text)
+                    .layoutWeight(1)
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  if (model.id !== undefined && this.modelDiscoverySelected.indexOf(model.id) >= 0) {
+                    this.AppIcon('check', 16, 'accent')
+                  }
+                }
+                .width('100%')
+                .padding({ left: 14, right: 14, top: 9, bottom: 9 })
+                .onClick(() => {
+                  if (model.id !== undefined) {
+                    this.toggleDiscoveryModel(model.id)
+                  }
+                })
+              }, (model: ModelDiscoveredModel): string => model.id !== undefined ? model.id : '')
+              Row() {
+                Text(this.t('使用所选模型', 'Use selected models'))
+                  .fontSize(this.fs(13))
+                  .fontColor(this.pal().accent)
+                Blank()
+              }
+              .width('100%')
+              .padding({ left: 14, right: 14, top: 11, bottom: 11 })
+              .border({ width: { top: 1 }, color: this.pal().borderSoft })
+              .onClick(() => {
+                this.adoptDiscoveredModels()
+              })
+            }
+            .width('100%')
+            .backgroundColor(this.pal().card)
+            .borderRadius(20)
+            .constraintSize({ maxHeight: 320 })
+            .clip(true)
+          }
+
+          if (this.modelAddModels.length > 0) {
+            this.ModelSectionTitle('已选模型', 'Selected models', 22)
+            Column() {
+              ForEach(this.modelAddModels, (model: ModelEditDraft, index: number) => {
+                this.ModelDraftRow(model, index, 'add')
+              }, (model: ModelEditDraft, index: number): string =>
+                (model.originalId.length > 0 ? model.originalId : model.id) + ':add:' + index.toString())
+            }
+            .width('100%')
+            .backgroundColor(this.pal().card)
+            .borderRadius(20)
+          }
+          if (this.modelAddError.length > 0) {
+            this.ModelHint(this.modelAddError, this.modelAddError, 'danger')
+          }
+        }
+        .width('100%')
+        .constraintSize({ maxWidth: 620 })
+        .alignItems(HorizontalAlign.Center)
+        .padding({ left: 16, right: 16, top: 4, bottom: 24 })
+      }
+      .layoutWeight(1)
+      .align(Alignment.Top)
+      .width('100%')
+      .scrollBar(BarState.Off)
+      .edgeEffect(EdgeEffect.Spring)
+      Row() {
+        Text(this.modelsBusy ? this.t('保存中…', 'Saving…') : this.t('创建提供商', 'Create provider'))
+          .fontSize(this.fs(15))
+          .fontWeight(FontWeight.Medium)
+          .fontColor(this.modelsBusy ? this.pal().textMuted : this.pal().onAccent)
+          .textAlign(TextAlign.Center)
+          .layoutWeight(1)
+          .height(44)
+          .backgroundColor(this.modelsBusy ? this.pal().switchOff : this.pal().accent)
+          .borderRadius(14)
+          .onClick(() => {
+            if (!this.modelsBusy) {
+              this.saveNewProvider()
+            }
+          })
+      }
+      .width('100%')
+      .constraintSize({ maxWidth: 620 })
+      .padding({ left: 16, right: 16, top: 8, bottom: 14 })
+    }
+    .width('100%')
+    .height('100%')
+  }
+
+  @Builder
+  ModelsAuxPage() {
+    Column() {
+      this.SettingsHeader('辅助模型', 'Auxiliary model', 'models')
+      Scroll() {
+        Column() {
+          Column() {
+            this.ModelPickRow(this.t('自动选择', 'Automatic'),
+              typeof this.modelAuxiliary.value === 'string' || this.modelAuxiliary.value === undefined,
+              'aux:automatic')
+          }
+          .width('100%')
+          .backgroundColor(this.pal().card)
+          .borderRadius(20)
+          .margin({ top: 4 })
+          this.ModelHint('自动会跟随主模型，并在不可用时选择可用模型。',
+            'Automatic follows the primary model and falls back when it is unavailable.', 'muted')
+
+          ForEach(this.modelCatalog.groups !== undefined ? this.modelCatalog.groups as ModelProviderGroup[] : [],
+            (group: ModelProviderGroup) => {
+              this.ModelSectionTitle(group.name, group.name, 22)
+              Column() {
+                ForEach(group.models !== undefined ? group.models as ModelCatalogModel[] : [],
+                  (model: ModelCatalogModel) => {
+                    Row() {
+                      Text(model.name)
+                        .fontSize(this.fs(14))
+                        .fontColor(this.pal().text)
+                        .layoutWeight(1)
+                        .maxLines(1)
+                        .textOverflow({ overflow: TextOverflow.Ellipsis })
+                      if (this.auxSelectionIs(group.id, model.id)) {
+                        this.AppIcon('check', 16, 'accent')
+                      }
+                    }
+                    .width('100%')
+                    .padding({ left: 14, right: 14, top: 11, bottom: 11 })
+                    .backgroundColor(this.auxSelectionIs(group.id, model.id)
+                      ? this.pal().accentSoft : '#00000000')
+                    .onClick(() => {
+                      this.saveAuxiliary({ provider: group.id, model: model.id })
+                    })
+                  }, (model: ModelCatalogModel): string => group.id + ':' + model.id)
+              }
+              .width('100%')
+              .backgroundColor(this.pal().card)
+              .borderRadius(20)
+            }, (group: ModelProviderGroup): string => group.id)
+        }
+        .width('100%')
+        .constraintSize({ maxWidth: 620 })
+        .alignItems(HorizontalAlign.Center)
+        .padding({ left: 16, right: 16, top: 4, bottom: 24 })
+      }
+      .layoutWeight(1)
+      .align(Alignment.Top)
+      .width('100%')
+      .scrollBar(BarState.Off)
+      .edgeEffect(EdgeEffect.Spring)
+    }
+    .width('100%')
+    .height('100%')
+  }
+
+  private auxSelectionIs(provider: string, model: string): boolean {
+    const value: string | ModelSelection | undefined = this.modelAuxiliary.value
+    if (value === undefined || typeof value === 'string') {
+      return false
+    }
+    const selection: ModelSelection = value as ModelSelection
+    return selection.provider === provider && selection.model === model
+  }
+
   private deviceCountLabel(): string {
     if (this.devicesLoading) {
       return this.t('读取中…', 'Loading…')
@@ -6965,6 +9356,18 @@ struct Index {
               .padding({ left: 14, top: 22, bottom: 8 })
             Column() {
               this.SettingRow('view_options', '新对话默认', 'New chat defaults', 'defaults', true, false)
+            }
+            .width('100%')
+            .backgroundColor(this.pal().card)
+            .borderRadius(20)
+
+            Text(this.t('模型', 'Models'))
+              .fontSize(this.fs(12))
+              .fontColor(this.pal().textMuted)
+              .width('100%')
+              .padding({ left: 14, top: 22, bottom: 8 })
+            Column() {
+              this.SettingRow('think', '模型与提供商', 'Models & providers', 'models', true, false)
             }
             .width('100%')
             .backgroundColor(this.pal().card)

@@ -1,10 +1,11 @@
-import test from 'node:test'
+﻿import test from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync, statSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { HarmonyGateway } from '../src/gateway.js'
+import { sealModelPayload } from '../src/secure-channel.js'
 
 const PAIR_CODE = '12345678'
 
@@ -1459,5 +1460,362 @@ test('existing sessions update model and permission and expose current selection
   } finally {
     await gateway.stop()
     await rm(temp, { recursive: true, force: true })
+  }
+})
+
+// ---------------------------------------------------------------------------
+// Model settings page: normalized snapshot plus the encrypted mutation channel.
+// ---------------------------------------------------------------------------
+
+function modelNamespace(ns, base, user, revision) {
+  return { ns, autoGenerate: true, schema: {}, value: { ...base, ...user }, base: { ...base }, user: { ...user }, applies: 'live', secrets: [], revision }
+}
+
+async function setupModels(options = {}) {
+  const temp = await mkdtemp(path.join(os.tmpdir(), 'dsh-harmony-models-'))
+  const mobilePath = path.join(temp, 'mobile-chat')
+  mkdirSync(mobilePath, { recursive: true })
+  const stateDir = path.join(temp, 'state')
+  const namespaces = [
+    modelNamespace('llm-deepseek', {
+      apiKeyEnv: 'DEEPSEEK_API_KEY',
+      models: [{ id: 'deepseek-flash', name: 'DeepSeek V4.1 Flash', contextWindow: 1048576, maxTokens: 64000, inputModalities: ['text', 'image'] }],
+    }, {}, 2),
+    modelNamespace('llm-deepseek-account', {}, {}, 1),
+    modelNamespace('llm-pi-ai', { providers: {} }, {
+      providers: {
+        'opencode-go': {
+          apiKeyEnv: 'OPENCODE_GO_API_KEY',
+          models: [{ id: 'm-one', name: 'M One', contextWindow: 100000, maxTokens: 8192, input: ['text', 'image'] }],
+        },
+      },
+    }, 3),
+    modelNamespace('auxiliary-model', { model: 'automatic' }, {}, 0),
+  ]
+  const writes = { mutate: [], update: [], credentialSet: [], credentialUnset: [] }
+  const store = new Map([['DEEPSEEK_API_KEY', 'fake-test-key-not-real']])
+  const settings = {
+    writable: options.writable !== false,
+    describe() {
+      return namespaces.map(entry => ({
+        ns: entry.ns,
+        autoGenerate: true,
+        schema: {},
+        value: JSON.parse(JSON.stringify(entry.value)),
+        base: JSON.parse(JSON.stringify(entry.base)),
+        user: JSON.parse(JSON.stringify(entry.user)),
+        applies: 'live',
+        secrets: [],
+        revision: entry.revision,
+      }))
+    },
+    async update(ns, patch, expected) {
+      writes.update.push({ ns, patch, expected })
+      const entry = namespaces.find(item => item.ns === ns)
+      if (!entry) throw new Error('unknown namespace')
+      if (expected !== undefined && expected !== entry.revision) {
+        const error = new Error('revision conflict'); error.code = 'SETTINGS_CONFLICT'; throw error
+      }
+      entry.user = { ...entry.user, ...patch }
+      entry.value = { ...entry.base, ...entry.user }
+      entry.revision += 1
+    },
+    async mutate(ns, ops, expected) {
+      writes.mutate.push({ ns, ops: JSON.parse(JSON.stringify(ops)), expected })
+      const entry = namespaces.find(item => item.ns === ns)
+      if (!entry) throw new Error('unknown namespace')
+      if (expected !== undefined && expected !== entry.revision) {
+        const error = new Error('revision conflict'); error.code = 'SETTINGS_CONFLICT'; throw error
+      }
+      for (const op of ops) {
+        let target = entry.user
+        for (let i = 0; i < op.path.length - 1; i += 1) {
+          const key = op.path[i]
+          if (typeof target[key] !== 'object' || target[key] === null) target[key] = {}
+          target = target[key]
+        }
+        const last = op.path[op.path.length - 1]
+        if (op.op === 'set') target[last] = JSON.parse(JSON.stringify(op.value))
+        else delete target[last]
+      }
+      entry.value = { ...entry.base, ...entry.user }
+      entry.revision += 1
+    },
+  }
+  const settingsController = {
+    async describe() {
+      return { writable: options.writable !== false, hasDocument: true, namespaces: settings.describe() }
+    },
+  }
+  const credentialsController = {
+    async describe(refs) {
+      const out = {}
+      for (const ref of refs) {
+        const value = store.get(ref)
+        out[ref] = value === undefined
+          ? { configured: false, writable: true }
+          : { configured: true, writable: true, source: 'file', masked: value.slice(0, 4) + '…' + value.slice(-2) }
+      }
+      return out
+    },
+    async set(ref, value) { writes.credentialSet.push({ ref, length: value.length }); store.set(ref, value) },
+    async unset(ref) { writes.credentialUnset.push({ ref }); store.delete(ref) },
+  }
+  const configurableProviders = [
+    { provider: 'deepseek-official', displayName: 'DeepSeek API', settingsNs: 'llm-deepseek', settingsPath: [] },
+    { provider: 'deepseek-account', displayName: 'DeepSeek Account', settingsNs: 'llm-deepseek-account', settingsPath: [] },
+    { provider: 'opencode-go', displayName: 'opencode-go', settingsNs: 'llm-pi-ai', settingsPath: ['providers', 'opencode-go'], declared: false },
+    { provider: 'openrouter', displayName: 'openrouter', settingsNs: 'llm-pi-ai', settingsPath: ['providers', 'openrouter'], declared: false, defaultBaseURL: 'https://openrouter.ai/api/v1', nativeAuth: { env: ['OPENROUTER_API_KEY'], oauth: true } },
+  ]
+  const llm = {
+    async listProviders() { return [] },
+    async listConfigurableProviders() {
+      const listed = JSON.parse(JSON.stringify(configurableProviders))
+      const pi = namespaces.find(entry => entry.ns === 'llm-pi-ai')
+      const configured = pi && pi.value.providers ? Object.keys(pi.value.providers) : []
+      for (const provider of configured) {
+        if (!listed.some(entry => entry.provider === provider)) {
+          listed.push({ provider, displayName: provider, settingsNs: 'llm-pi-ai', settingsPath: ['providers', provider], declared: true })
+        }
+      }
+      return listed
+    },
+    async discoverModels(namespace, request) {
+      if (request.baseURL === 'https://invalid.example') throw new Error('endpoint rejected')
+      return [{ id: 'discovered-a', name: 'Discovered A', contextWindow: 32000, maxTokens: 4096, inputModalities: ['text'] }]
+    },
+  }
+  const catalogGroups = [
+    { id: 'deepseek-official', name: 'DeepSeek API', models: [{ id: 'deepseek-flash', name: 'DeepSeek V4.1 Flash' }] },
+    { id: 'deepseek-account', name: 'DeepSeek Account', models: [{ id: 'deepseek-flash', name: 'DeepSeek V4.1 Flash' }] },
+  ]
+  const modelController = {
+    async catalog() {
+      return {
+        default: { provider: 'deepseek-official', model: 'deepseek-flash' },
+        groups: catalogGroups,
+        failures: [],
+        auxiliarySlots: [{ id: 'session-title', label: 'Session titles', settingsNs: 'auxiliary-model-session-title', defaultModel: 'primary', defaultEffort: 'inherit' }],
+      }
+    },
+  }
+  const workspace = {
+    id: 'ws-mobile', title: '移动对话', path: mobilePath, sessionIds: [],
+    defaultEnvironmentId: 'env-mobile', directories: [mobilePath],
+    async setTitle(title) { workspace.title = title },
+  }
+  const ctx = {
+    sessionController: { async list() { return { items: [] } } },
+    workspaceRegistry: {
+      list: () => [workspace],
+      get: () => workspace,
+      async create() { return workspace },
+      environments: { mainDirectory: () => mobilePath, require: () => ({ id: 'env-mobile', resources: [] }) },
+      async pinSession() {}, async unpinSession() {}, async archiveSession() {}, async unarchiveSession() {},
+    },
+    settings,
+    settingsController,
+    credentialsController,
+    llm,
+    modelController,
+  }
+  const gateway = new HarmonyGateway(ctx, { host: '127.0.0.1', port: 0, stateDir, mobileWorkspacePath: mobilePath, pairingCode: PAIR_CODE })
+  await gateway.start()
+  return { gateway, temp, writes, store }
+}
+
+async function modelAuth(gateway, name = 'models-test') {
+  const response = await fetch(url(gateway, '/v1/pair'), {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ code: PAIR_CODE, deviceName: name, platform: 'HarmonyOS' }),
+  })
+  const body = await response.json()
+  return { authorization: 'Bearer ' + body.token, 'content-type': 'application/json' }
+}
+
+async function sealedApply(gateway, headers, payload, endpoint = 'apply') {
+  const channelResponse = await fetch(url(gateway, '/v1/model-settings/channel'), { headers })
+  const channel = await channelResponse.json()
+  const envelope = sealModelPayload(channel.publicKeySpki, { v: 1, challenge: channel.challenge, ...payload })
+  const response = await fetch(url(gateway, '/v1/model-settings/' + endpoint), {
+    method: 'POST', headers, body: JSON.stringify({ envelope }),
+  })
+  return { response, body: await response.json(), channel }
+}
+
+test('model settings snapshot normalizes providers without exposing secrets', async () => {
+  const { gateway, temp } = await setupModels()
+  try {
+    const headers = await modelAuth(gateway)
+    const response = await fetch(url(gateway, '/v1/model-settings'), { headers })
+    assert.equal(response.status, 200)
+    const text = await response.text()
+    assert.equal(text.includes('fake-test-key-not-real'), false)
+    const body = JSON.parse(text)
+    assert.equal(body.ok, true)
+    assert.equal(body.writable, true)
+    assert.equal(typeof body.channel.publicKeySpki, 'string')
+    assert.equal(body.channel.publicKeySpki.length > 100, true)
+    assert.deepEqual(body.providers.map(item => item.provider), ['deepseek-account', 'deepseek-official', 'opencode-go'])
+    const official = body.providers.find(item => item.provider === 'deepseek-official')
+    assert.equal(official.credential.configured, true)
+    assert.equal(text.includes('"masked":"fake…'), true)
+    const account = body.providers.find(item => item.provider === 'deepseek-account')
+    assert.equal(account.adapter, 'account')
+    assert.equal(account.editable, false)
+    const opencode = body.providers.find(item => item.provider === 'opencode-go')
+    assert.equal(opencode.models.length, 1)
+    assert.equal(opencode.models[0].input.includes('image'), true)
+    assert.equal(opencode.removable, true)
+    assert.deepEqual(body.availableProviders.map(item => item.provider), ['openrouter'])
+    assert.deepEqual(body.protocols.includes('openai-completions'), true)
+    assert.deepEqual(body.reasoningLevels, ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'])
+    assert.equal(body.auxiliary.available, true)
+    assert.equal(body.auxiliary.value, 'automatic')
+    assert.equal(body.revisions['llm-pi-ai'], 3)
+  } finally {
+    await gateway.stop()
+    await rm(temp, { recursive: true, force: true })
+  }
+})
+
+test('model settings writes require a single-use sealed envelope', async () => {
+  const { gateway, temp, writes, store } = await setupModels()
+  try {
+    const headers = await modelAuth(gateway)
+    const { response, body, channel } = await sealedApply(gateway, headers, {
+      action: 'credential.set', provider: 'opencode-go', value: 'fake-test-key-two', expectedRevision: 3,
+    })
+    assert.equal(response.status, 200)
+    assert.equal(body.ok, true)
+    assert.equal(store.get('OPENCODE_GO_API_KEY'), 'fake-test-key-two')
+    assert.equal(writes.credentialSet.length, 1)
+    assert.equal(writes.credentialSet[0].length, 'fake-test-key-two'.length)
+    const opencode = body.providers.find(item => item.provider === 'opencode-go')
+    assert.equal(opencode.credential.configured, true)
+    assert.equal(JSON.stringify(body).includes('fake-test-key-two'), false)
+
+    const replay = sealModelPayload(channel.publicKeySpki, { v: 1, challenge: channel.challenge, action: 'credential.set', provider: 'opencode-go', value: 'x' })
+    const replayResponse = await fetch(url(gateway, '/v1/model-settings/apply'), {
+      method: 'POST', headers, body: JSON.stringify({ envelope: replay }),
+    })
+    assert.equal(replayResponse.status, 409)
+    assert.equal((await replayResponse.json()).error.code, 'model-settings/challenge-stale')
+  } finally {
+    await gateway.stop()
+    await rm(temp, { recursive: true, force: true })
+  }
+})
+
+test('model settings reject tampered, foreign and malformed envelopes', async () => {
+  const { gateway, temp } = await setupModels()
+  try {
+    const headers = await modelAuth(gateway)
+    const channel = await (await fetch(url(gateway, '/v1/model-settings/channel'), { headers })).json()
+    const good = sealModelPayload(channel.publicKeySpki, { v: 1, challenge: channel.challenge, action: 'auxiliary.save', model: 'automatic', expectedRevision: 0 })
+    const bytes = Buffer.from(good.ciphertext, 'base64')
+    bytes[bytes.length - 20] ^= 0xff
+    const tampered = { ...good, ciphertext: bytes.toString('base64') }
+    const tamperedResponse = await fetch(url(gateway, '/v1/model-settings/apply'), { method: 'POST', headers, body: JSON.stringify({ envelope: tampered }) })
+    assert.equal(tamperedResponse.status, 400)
+
+    const otherDevice = await modelAuth(gateway, 'another-device')
+    const foreign = sealModelPayload(channel.publicKeySpki, { v: 1, challenge: channel.challenge, action: 'auxiliary.save', model: 'automatic', expectedRevision: 0 })
+    const foreignResponse = await fetch(url(gateway, '/v1/model-settings/apply'), { method: 'POST', headers: otherDevice, body: JSON.stringify({ envelope: foreign }) })
+    assert.equal(foreignResponse.status, 403)
+    assert.equal((await foreignResponse.json()).error.code, 'model-settings/challenge-device')
+
+    const malformedResponse = await fetch(url(gateway, '/v1/model-settings/apply'), {
+      method: 'POST', headers, body: JSON.stringify({ envelope: { algorithm: 'none', wrappedKey: 'x', iv: 'y', ciphertext: 'z' } }),
+    })
+    assert.equal(malformedResponse.status, 400)
+  } finally {
+    await gateway.stop()
+    await rm(temp, { recursive: true, force: true })
+  }
+})
+
+test('model settings add, edit and remove a provider through writes', async () => {
+  const { gateway, temp, writes } = await setupModels()
+  try {
+    const headers = await modelAuth(gateway)
+    const added = await sealedApply(gateway, headers, {
+      action: 'provider.save', provider: 'my-gateway', mode: 'add', custom: true, expectedRevision: 3,
+      profile: {
+        displayName: 'My Gateway', api: 'openai-completions', baseURL: 'https://gateway.example/v1',
+        models: [{ id: 'gw-model', name: 'GW Model', contextWindow: 64000, maxTokens: 8192, input: ['text'] }],
+        retryPolicy: { mode: 'normal', maxRetries: 2, retryableCodes: ['RATE_LIMIT'], backoff: { initialDelayMs: 250, maxDelayMs: 1000, jitterRatio: 0 } },
+      },
+    })
+    assert.equal(added.response.status, 200)
+    const created = added.body.providers.find(item => item.provider === 'my-gateway')
+    assert.equal(created.isCustom, true)
+    assert.equal(created.baseURL, 'https://gateway.example/v1')
+    assert.equal(created.models[0].id, 'gw-model')
+    assert.equal(created.retryPolicyExplicit, true)
+    assert.equal(writes.mutate.length, 1)
+
+    const rejected = await sealedApply(gateway, headers, {
+      action: 'provider.save', provider: 'my-gateway', mode: 'add', custom: true, expectedRevision: 4,
+      profile: { displayName: 'Dup', api: 'openai-completions', baseURL: 'https://dup.example/v1', models: [{ id: 'd', name: 'D' }] },
+    })
+    assert.equal(rejected.response.status, 409)
+    assert.equal(rejected.body.error.code, 'model-settings/provider-exists')
+
+    const badUrl = await sealedApply(gateway, headers, {
+      action: 'provider.save', provider: 'opencode-go', mode: 'update', expectedRevision: 4,
+      profile: { baseURL: 'file:///etc/passwd' },
+    })
+    assert.equal(badUrl.response.status, 400)
+    assert.equal(badUrl.body.error.code, 'model-settings/bad-url')
+
+    const badRetry = await sealedApply(gateway, headers, {
+      action: 'provider.save', provider: 'opencode-go', mode: 'update', expectedRevision: 4,
+      profile: { retryPolicy: { mode: 'normal', maxRetries: 1, retryableCodes: [], backoff: { initialDelayMs: 1, maxDelayMs: 2, jitterRatio: 0 } } },
+    })
+    assert.equal(badRetry.response.status, 400)
+    assert.equal(badRetry.body.error.code, 'model-settings/bad-retry')
+
+    const removed = await sealedApply(gateway, headers, { action: 'provider.remove', provider: 'my-gateway', expectedRevision: 4 })
+    assert.equal(removed.response.status, 200)
+    assert.equal(removed.body.providers.some(item => item.provider === 'my-gateway'), false)
+  } finally {
+    await gateway.stop()
+    await rm(temp, { recursive: true, force: true })
+  }
+})
+
+test('model settings validate auxiliary choices and refuse read-only deployments', async () => {
+  const { gateway, temp } = await setupModels()
+  try {
+    const headers = await modelAuth(gateway)
+    const invalid = await sealedApply(gateway, headers, {
+      action: 'auxiliary.save', model: { provider: 'missing', model: 'nope' }, expectedRevision: 0,
+    })
+    assert.equal(invalid.response.status, 400)
+    assert.equal(invalid.body.error.code, 'model-settings/bad-auxiliary')
+
+    const valid = await sealedApply(gateway, headers, {
+      action: 'auxiliary.save', model: { provider: 'deepseek-official', model: 'deepseek-flash' }, expectedRevision: 0,
+    })
+    assert.equal(valid.response.status, 200)
+    assert.deepEqual(valid.body.auxiliary.value, { provider: 'deepseek-official', model: 'deepseek-flash' })
+  } finally {
+    await gateway.stop()
+    await rm(temp, { recursive: true, force: true })
+  }
+
+  const readOnly = await setupModels({ writable: false })
+  try {
+    const headers = await modelAuth(readOnly.gateway)
+    const { response, body } = await sealedApply(readOnly.gateway, headers, {
+      action: 'auxiliary.save', model: 'automatic', expectedRevision: 0,
+    })
+    assert.equal(response.status, 503)
+    assert.equal(body.error.code, 'model-settings/read-only')
+  } finally {
+    await readOnly.gateway.stop()
+    await rm(readOnly.temp, { recursive: true, force: true })
   }
 })

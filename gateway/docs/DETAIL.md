@@ -44,7 +44,7 @@
 
 ## DSH 版本
 
-- 网关 `0.5.0-alpha.1` 声明 `engines.dsh: ^0.4.0-rc.1`，在 DSH `0.4.0-rc.1` 上实测加载；
+- 网关 `0.6.0-alpha.1` 声明 `engines.dsh: ^0.4.0-rc.1`，在 DSH `0.4.0-rc.1` 上实测加载；
 - 工作区目录读取默认环境主目录，会话归属只按 `workspace.sessionIds` 记账，工作区标题
   允许重复（DSH 0.4 语义）；
 - 永久删除会话使用 DSH 0.4 核心的 `workspaceRegistry.deleteSession`（安装
