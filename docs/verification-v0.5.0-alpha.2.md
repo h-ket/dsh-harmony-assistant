@@ -3,78 +3,94 @@
 验证日期：2026-12-28  
 版本：App `0.5.0-alpha.2`（`versionCode: 5000002`）；配套 gateway 保持
 `0.5.0-alpha.1`，协议不变。  
-环境：DSH `0.4.0-rc.1`（上一版本已验证并在本机运行）；HarmonyOS API 26 平板
-（2800 × 1840，当前处于系统锁屏）。
+环境：DSH `0.4.0-rc.1`；HarmonyOS API 26 平板（2800 × 1840，已解锁后完成真机回归）。
+文档不记录设备序列号、LAN IP 或本机路径。
 
 ## 自动验证
 
 - `gateway` 回归：`node --test --test-isolation=none test/*.test.mjs`，**35 passed /
-  0 failed**，进程退出码 0。本轮没有改动 `gateway/`，该结果为无回归确认。
+  0 failed**，进程退出码 0。本轮没有改动 `gateway/`。
 - hvigor：`assembleHap --mode module -p product=default -p module=entry@default
-  -p buildMode=debug --no-daemon`，**BUILD SUCCESSFUL**；签名 HAP 生成成功
-  （`entry-default-signed.hap`）。
+  -p buildMode=debug --no-daemon`，**BUILD SUCCESSFUL**；签名 HAP 生成并
+  `hdc install -r` 安装成功。设置页版本行真机显示 `0.5.0-alpha.2`。
 - 版本：`app/AppScope/app.json5` 为 `0.5.0-alpha.2` / `5000002`，页面版本常量为
   `0.5.0-alpha.2`；`gateway/package.json` 与 `GATEWAY_VERSION` 保持 `0.5.0-alpha.1`。
-- 六种额外语言表：每种 **295** 个 key（原 282 + 本轮新增 6 + 补齐 7）。
-  检查脚本覆盖直接 `t(zh, en)`、`SettingsHeader`、`SettingRow`、`RowMenuItem`、
-  `ViewOptionRow`、`AppearanceOption`、`IconChoice`、`HelpSection` 的传参标签，
-  共 260 个英文 key，六语言均 **missing=0**；未覆盖的动态 `t(变量)` 文案沿用上一版本
-  的已存在 key。
+- 六种额外语言表：每种 **295** 个 key（原 282 + 新增 6 + 补齐 7）。检查覆盖直接
+  `t(zh, en)` 及 `SettingsHeader` / `SettingRow` / `RowMenuItem` / `ViewOptionRow` /
+  `AppearanceOption` / `IconChoice` / `HelpSection` 的传参标签，共 260 个英文 key，
+  六语言均 **missing=0**。补齐的 7 个旧遗漏包含 `App icon`、菜单的
+  `Rename` / `Delete` / `Archive workspace` / `Archive all conversations` 和两张图标说明。
 
-## 真机验证状态（未完成）
+## 真机 UI 回归（已完成）
 
-- 最终签名 HAP 已通过 `hdc install -r` 成功安装到平板。
-- 尝试启动 App 时平板处于系统锁屏，`aa start` 返回错误码 `10106102`：
-  “The device screen is locked during the application launch, unlock screen failed.”
-- 按安全约束未绕过锁屏、未尝试猜/索要密码，因此 **v0.5.0-alpha.2 的以下真机 UI 回归
-  本轮没有完成**，不能把它们记为已通过的设备证据：
-  - 输入框上方工作区/预设模式入口的图标 + 字样排版、无胶囊背景、点击与刷新；
-  - 底部行 `+ / 权限 / 模型 / 发送` 的布局、模型与权限贴靠位置、发送/停止状态；
-  - 设置 → 对话 → 新对话默认四行的选择、持久化、危险权限确认与重新打开后的默认值；
-  - 添加工作区是否直接进入目录浏览器、点击路径进入直接输入、回车/前往、无效路径保留
-    原目录并报错、选择目录后出现可选标题确认弹窗；
-  - 设置页与六个 Builder 新增/补齐的 13 个翻译在真机上的显示。
+通过 hdc 输入注入、层级边界核对、截图与 App 设置页/网关数据交叉检查；不保存或提交截图。
 
-## 代码级核对
+### 输入区新布局
 
-因上述真机限制，以下结论来自编译通过后的代码核对，尚不等同于设备证据：
+- 新对话输入框上方只显示两组入口：`folder` 图标 + “移动对话”、网格图标 + “standard”，
+  以及后续切换后的 “Windows-workspace / chat”。入口为透明背景，没有胶囊、边框、圆角
+  或下拉箭头，文字前没有“工作区 · / 预设模式 · / 模型 · / 权限 ·” 前缀。
+- 输入框本身独占一行；底部一行实际位置（真机）
+  - 左侧 `+`（36vp 圆钮）→ 锁图标 + “工作区内写入”（随后切“只读”时变为“只读”）；
+  - 右侧灯泡图标 + 模型名（“DeepSeek V4.1 Flash 1017 · Max”）→ 38vp 圆形发送键。
+  权限条目左边缘紧贴 `+`，模型条目右边缘紧贴发送键，两者没有背景、边框或圆角；发送键
+  与权限/模型处于同一行且不与输入框同行。
+- 点击工作区入口弹出工作区列表并可将标签切到 “Windows-workspace”；点击预设入口弹出
+  预设列表并切到 “chat”；点击权限入口弹出权限列表，选择“完全访问”时出现二次确认
+  （标题“启用完全访问？”、取消/允许），点取消后状态不变，选择“只读”后底部标签更新；
+  点击模型入口弹出按 provider 分组的模型列表。在新对话点右上角新对话按钮后，草稿恢复为
+  设置中的默认值。
+- 打开已有会话（“1加1等于几”）后，上方工作区/预设入口不再显示；底部仅保留该会话的
+  模型与权限入口，说明已有会话与新对话的布局分流正常。
 
-- 新对话仅在 `activeSessionId === ''` 时显示 `ConversationTopOptions`；其中只调用
-  `OptionEntry('workspace', 17)` 与 `OptionEntry('preset', 17)`。`OptionEntry` 只包含
-  `AppIcon` 与 `Text`，没有背景、边框、圆角或下拉箭头；已有会话不渲染该行。
-- Composer 的输入框单独一行；底部行顺序为 `+`、`OptionEntry('permission', 16)`、
-  `Blank()`、`OptionEntry('model', 16)`、发送/停止按钮。发送与停止逻辑仍调用原有
-  `sendMessage()`/`stopGeneration()`，`canSend()` 与 `running` 状态未改。
-- `OptionEntry` 在 Builder 内调用 `optionEntryLabel(kind)` 读取状态；保留上一版
-  “Builder 参数不随状态刷新”问题的修复方式。权限/模型的最大宽度为 Composer 行宽的
-  26%/38%，长文本单行省略；工作区/预设为固定 vp 上限。
-- 默认值读取 LocalStore 的六个键；`effectiveDefault*` 校验当前列表，失效时回退网关默认
-  工作区 / DSH 默认预设 / DSH 默认权限 / DSH 默认模型；`resetNewChatSelections()` 与
-  `ensureConversationSelections()` 使用有效默认。默认值保存成功后同步当前新对话
-  草稿；保存失败时在页面内显示本地化错误。
-- 默认选择页复用 `Options*Page('defaults')` 与 `OptionsChoiceRow` / `ModelChoiceRow`
-  的 `defaults` 模式；`onDefaultOptionsChoice` 不调用网关会话接口。默认权限的
-  “完全访问/自动审查”走独立 `AlertDialog` 确认；默认模型仍经过思考强度子页。
-- 添加工作区入口调用 `openFolderBrowser('add', '')`；选择目录时若添加表单尚未打开则
-  打开并聚焦标题输入。浏览器路径显示行可点击进入编辑态，提交通过
-  `loadFolderDirectory(path, true)`，失败时保留原列表、仅更新错误；成功后退出编辑态并
-  清除焦点。编辑工作区的“浏览”路径保持不变。
-- `sys.symbol.lock` 已被 API 26 SDK 资源表识别且 hvigor 编译通过；`EnterKeyType.Go`、
-  权限确认及 `SettingsHeader` 新增的 `defaults` 返回分支均通过 ArkTS 编译。
+### 设置 → 对话 → 新对话默认
+
+- 设置主页面出现“对话”分组及“新对话默认”行；进入后四行分别显示默认工作区、默认
+  预设模式、默认权限、默认模型及当前值。初始值来自 DSH/网关默认：
+  移动对话 / standard / 工作区内写入 / DeepSeek V4.1 Flash 1017 · Max。
+- 依次通过选择列表改为 Windows-workspace / chat / 只读 / DeepSeek-V4-Pro · High：
+  - 每次选择后自动返回新对话默认页，对应行右侧即时更新；
+  - 底层输入区上方的工作区/预设标签与底部权限/模型标签也同步变化；
+  - 默认权限选择“完全访问”出现二次确认，取消后原值保留；
+  - 默认模型进入思考强度子页，子页顶部显示所选模型名，选择 High 后返回。
+- 强制停止并重启 App 后，四项自定义默认仍然生效（新对话上/下方入口显示
+  Windows-workspace / chat / 只读 / DeepSeek-V4-Pro · High），确认 LocalStore 持久化有效。
+- 随后通过同一页面恢复为原始值：移动对话 / standard / 工作区内写入 /
+  DeepSeek V4.1 Flash 1017 · Max；再次重启 App 后新对话四个入口恢复原始文字。本次只写
+  App 本机设置，没有发送新对话或切换会话模型，所以没有路径调用 DSH `selectModel`
+  改变 DSH 全局默认模型；也未新建或修改 DSH 会话。
+
+### 添加工作区与路径直改
+
+- 点击侧栏 folder-plus 后**直接**出现“选择文件夹”弹窗（首页路径/根快捷项/上一级/子目录
+  列表），没有先出现“添加工作区”表单；确认了图形化入口先于标题确认。
+- 顶部物理路径行实际可点击（`folder-browser-path-display`）。点击后变为聚焦的路径输入框
+  （`folder-browser-path-input`），旁边出现“前往”按钮和取消叉号，原路径作为初始文本。
+- 在初始主目录后缀追加 `/workspace/.scratch/v052-ws-demo` 并点“前往”：目录切换为
+  `...\.scratch\v052-ws-demo`，列出 `child` 子目录，路径编辑态退出、键盘收起；显示的是
+  规范化后的 Windows 路径。
+- 再进入路径编辑并追加 `/missing-folder` 点“前往”：输入框出现错误
+  “无法打开该文件夹，请确认目录存在且可访问”，当前路径仍指向有效目录，`child` 列表保留，
+  编辑框保留输入以便修改。
+- 点取消叉号退出路径编辑后，恢复显示先前的有效路径；点击“选择此文件夹”后弹出
+  “添加工作区”确认表单，路径输入预填为所选目录，可选标题输入自动聚焦，键盘弹出且
+  “取消/添加”按钮仍可见。点“取消”后表单关闭，侧栏未新增工作区。
+- 表单保留手动修改路径与“浏览”入口；编辑工作区仍使用同一个文件夹浏览器与路径编辑逻辑。
+  本次只验证到选择/确认表单，没有提交添加，因此未创建或清理任何 DSH 工作区或目录登记。
 
 ## 清理
 
-- 本轮未创建临时 DSH 会话、工作区或验证设备，未调用真实配对接口；gateway 与 DSH 状态
-  未改变。
-- 未在真机上完成 UI 操作或创建测试文件；只尝试了安装和启动。
+- 测试用临时目录（`v052-ws-demo`）和全部临时截图/UI 层级文件已删除；未创建临时 DSH 会话、
+  工作区或验证设备，未调用配对接口。
+- App 默认项已恢复为原始值并重启验证；App 停留在新对话页面，侧栏仅有原有工作区。
+- 屏幕锁定期间只做了安装与启动尝试，没有绕过锁屏；解锁后完成以上真机步骤。
 
-## 待用户解锁后的真机检查清单
+## 已知边界
 
-1. 打开 App，确认新对话输入框上方是“图标 + 移动对话 / standard”，无胶囊背景；
-2. 确认底部一行顺序为 `+`、权限图标+字样、模型图标+字样、发送键，且权限在左、模型在右；
-3. 进入设置 → 对话 → 新对话默认，依次设置四项，返回新对话确认标签变化；重启 App 后
-   确认本机默认仍生效；把默认权限设为完全访问时确认弹窗出现；
-4. 点击侧栏添加工作区，确认直接进入目录浏览器；点击顶部路径，分别输入有效和无效绝对
-   路径，确认有效切换目录、无效保留原列表并显示错误；选择一个目录后确认出现标题表单；
-5. 点击任一输入区入口确认选择列表仍可打开并更新标签；编辑任意已有对话确认仅显示模型/
-   权限两个底部入口。
+- App 的“新对话默认”是本机偏好，不写入 DSH 配置；新对话使用默认模型创建会话时，DSH
+  `sessionController.selectModel()` 仍按其约定更新 DSH 默认模型。其他三项不回写 DSH。
+- 选择列表仍沿用上一版本的底部弹层：从某一入口进入、点选后回到弹层主摘要，再点“完成”
+  关闭；本次只调整入口位置/样式和默认值管理，不改列表选择协议。
+- 文件夹浏览只返回目录名/路径，最多 500 项，不读取文件内容；路径直改失败时保留当前
+  目录列表。未修改网关，因此网关 0.4 兼容边界与上一版本相同。
+- 本轮未做手机竖屏、外接键盘或多语言逐项真机回归；六语言仅做词典存在性与 key 检查。
