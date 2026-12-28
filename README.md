@@ -3,7 +3,7 @@
 DSH 的 HarmonyOS 原生助手。电脑上的 DeepSeek Harness 负责模型、工具、工作区和会话，
 手机与平板通过局域网里的窄网关接入，延续 C 端聊天 App 的使用方式。
 
-当前 App 是 **v0.5.0-alpha.5**，配套网关是 **v0.5.0-alpha.1**（DSH `0.4.0-rc.1`）：在 v0.1.0 的局域网配对、共享会话、文字/图片对话、
+当前 App 是 **v0.5.0-alpha.6**，配套网关是 **v0.5.0-alpha.1**（DSH `0.4.0-rc.1`）：在 v0.1.0 的局域网配对、共享会话、文字/图片对话、
 流式回答、新对话与停止生成之上，语言与外观沿用 DSH 的共享偏好；本版把多选升级为
 编辑模式，加入与 DSH 两端同步的会话/工作区管理、文件夹式工作区、按 DSH 样式重做的
 原生 Markdown 渲染，并让工作区真正成为可逐级展开/收起的文件夹。v0.5 增加图形化文件夹
@@ -13,7 +13,8 @@ DSH 的 HarmonyOS 原生助手。电脑上的 DeepSeek Harness 负责模型、�
   “想从哪里开始？”替换为透明底 HDSHA 太阳与鲸鱼插画，随 Light / Dark 主题切换并柔化融入
   界面，不铺整页背景；alpha.4 将新对话的工作区与预设模式入口移到插画下方，让插画和入口
   作为整体在对话页居中，输入区不再保留这一行；alpha.5 为宽屏的对话列表与对话页增加
-  可拖动分隔条，侧栏默认 270vp、可在 220–440vp 内调整并保存到本机。
+  可拖动分隔条，侧栏默认 270vp、可在 220–440vp 内调整并保存到本机；alpha.6 让握柄
+  只在拖动时出现，并把侧栏最小宽度改为与默认值相同的 270vp，仍可加宽至 440vp。
 
 ## 已经实现
 
@@ -76,9 +77,10 @@ DSH 的 HarmonyOS 原生助手。电脑上的 DeepSeek Harness 负责模型、�
   已移除；当前输入区使用无胶囊的图标 + 字样入口，发送键位于 + 号与模型/权限同一行；
   操作方式收进设置的**帮助与引导**页；窄屏时侧栏变抽屉。
 - **可调分栏宽度**：宽屏（≥840vp）下在对话列表与对话页的分界线上叠加一条透明拖动
-  命中区，中央是细分隔条的小圆角握柄，左右拖动即可同时改变两侧宽度，拖动时握柄用
-  强调色提示。侧栏默认 270vp，可在 220–440vp 内调整；视口较窄时上限还会收紧，
-  为对话页保留足够空间。宽度保存在 App 本机，重启保持；不占用默认布局宽度、不增加
+  命中区，左右拖动即可同时改变两侧宽度。空闲时分界线只保留原有的细线，没有握柄
+  或色块；仅在拖动过程中于边界中央显示强调色小握柄，松手或取消后消失。侧栏默认
+  **270vp** 且不能再缩窄，可向右加宽至 **440vp**；视口较窄时上限还会收紧，为对话页
+  保留足够空间。宽度保存在 App 本机，重启保持；命中区不占用默认布局宽度、不增加
   背景或文字。窄屏抽屉仍固定 270vp，不显示分隔条。
 - **原生 Markdown 渲染**：助手最终回答与实时流都在 ArkUI 内解析并渲染，排版、间距、
   深浅色 token 与交互样式参照 DSH：正文 14/24，标题 21/19/18/14，表格 13/22 且无
@@ -188,7 +190,8 @@ revision 冲突、HMR 上下文写入、工作区父级与归档/置顶元数据
 工作区、空路径与无效目录拒绝；v0.5 又覆盖文件夹浏览、工作区多文件夹/主目录保护、
 `/v1/options`，新对话的预设/模型/权限应用、失败清理和旧对话选项切换。
 真实 DSH 集成与平板真机验证见
-[v0.5.0-alpha.5 验证记录](docs/verification-v0.5.0-alpha.5.md)，历史记录保留
+[v0.5.0-alpha.6 验证记录](docs/verification-v0.5.0-alpha.6.md)，历史记录保留
+[v0.5.0-alpha.5 验证](docs/verification-v0.5.0-alpha.5.md)、
 [v0.5.0-alpha.4 验证](docs/verification-v0.5.0-alpha.4.md)、
 [v0.5.0-alpha.3 验证](docs/verification-v0.5.0-alpha.3.md)、
 [v0.5.0-alpha.2 验证](docs/verification-v0.5.0-alpha.2.md) 与
@@ -213,6 +216,7 @@ DSH 0.4 的网关适配记录见
 - [v0.5.0-alpha.3 验证记录](docs/verification-v0.5.0-alpha.3.md)
 - [v0.5.0-alpha.4 验证记录](docs/verification-v0.5.0-alpha.4.md)
 - [v0.5.0-alpha.5 验证记录](docs/verification-v0.5.0-alpha.5.md)
+- [v0.5.0-alpha.6 验证记录](docs/verification-v0.5.0-alpha.6.md)
 - [应用图标](docs/app-icon.md)
 - [对话空态插画](docs/chat-artwork.md)
 - [DeepSeek Android 平板版 UI 调研（复刻参考）](docs/reference-deepseek-android-ui.md)
@@ -225,6 +229,7 @@ DSH 0.4 的网关适配记录见
 - [v0.5.0-alpha.3 方案](docs/plan-v0.5.0-alpha.3.md)
 - [v0.5.0-alpha.4 方案](docs/plan-v0.5.0-alpha.4.md)
 - [v0.5.0-alpha.5 方案](docs/plan-v0.5.0-alpha.5.md)
+- [v0.5.0-alpha.6 方案](docs/plan-v0.5.0-alpha.6.md)
 - [v0.2.0-alpha.2 方案](docs/plan-v0.2.0-alpha.2.md)
 - [v0.2.0-alpha.1 方案](docs/plan-v0.2.0-alpha.1.md)
 - [v0.3.0-alpha.1 多模型审查记录](multi-model-review.md)

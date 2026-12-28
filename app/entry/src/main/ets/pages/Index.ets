@@ -64,7 +64,7 @@ import {
 
 const WIDE_LAYOUT_MIN_WIDTH: number = 840
 const SIDEBAR_DEFAULT_WIDTH: number = 270
-const SIDEBAR_MIN_WIDTH: number = 220
+const SIDEBAR_MIN_WIDTH: number = SIDEBAR_DEFAULT_WIDTH
 const SIDEBAR_MAX_WIDTH: number = 440
 const CHAT_MIN_WIDTH: number = 420
 const PANE_RESIZER_WIDTH: number = 16
@@ -5239,11 +5239,13 @@ struct Index {
   @Builder
   PaneResizer() {
     Stack({ alignContent: Alignment.Center }) {
-      Column()
-        .width(this.resizingPane ? 4 : 3)
-        .height(this.resizingPane ? 48 : 36)
-        .borderRadius(2)
-        .backgroundColor(this.resizingPane ? this.pal().accent : this.pal().border)
+      if (this.resizingPane) {
+        Column()
+          .width(4)
+          .height(48)
+          .borderRadius(2)
+          .backgroundColor(this.pal().accent)
+      }
     }
     .id('pane-resizer')
     .width(PANE_RESIZER_WIDTH)
@@ -6602,7 +6604,7 @@ struct Index {
         (this.online ? this.t('在线', 'Online') : this.t('离线', 'Offline'))
     }
     if (kind === 'version') {
-      return '0.5.0-alpha.5'
+      return '0.5.0-alpha.6'
     }
     return ''
   }
