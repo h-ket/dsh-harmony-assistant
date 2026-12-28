@@ -322,6 +322,17 @@ struct Index {
     return isPaletteDark(this.appearanceMode, this.systemDark)
   }
 
+  private emptyChatArtwork(): Resource {
+    if (this.dark()) {
+      return $r('app.media.hdsha_chat_dark')
+    }
+    return $r('app.media.hdsha_chat_light')
+  }
+
+  private emptyChatArtworkOpacity(): number {
+    return this.dark() ? 0.55 : 0.82
+  }
+
   private fs(size: number): string {
     const scale: number = this.followSystem ? 1 : FONT_SCALES[this.fontLevel]
     const value: string = (size * scale).toFixed(1)
@@ -5303,13 +5314,13 @@ struct Index {
       }
       if (this.messages.length === 0 && !this.running && this.liveText.length === 0 && this.liveReasoning.length === 0) {
         Column() {
-          this.BrandMark(56, 26)
-          Text(this.t('想从哪里开始？', 'Where would you like to begin?'))
-            .fontSize(this.fs(24))
-            .fontWeight(FontWeight.Bold)
-            .fontColor(this.pal().text)
-            .textAlign(TextAlign.Center)
-            .margin({ top: 18 })
+          Image(this.emptyChatArtwork())
+            .id('chat-empty-art')
+            .width(160)
+            .height(168)
+            .objectFit(ImageFit.Contain)
+            .opacity(this.emptyChatArtworkOpacity())
+            .accessibilityText('HDSHA')
         }
         .width('100%')
         .layoutWeight(1)
@@ -6494,7 +6505,7 @@ struct Index {
         (this.online ? this.t('在线', 'Online') : this.t('离线', 'Offline'))
     }
     if (kind === 'version') {
-      return '0.5.0-alpha.2'
+      return '0.5.0-alpha.3'
     }
     return ''
   }

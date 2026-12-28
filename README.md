@@ -3,13 +3,15 @@
 DSH 的 HarmonyOS 原生助手。电脑上的 DeepSeek Harness 负责模型、工具、工作区和会话，
 手机与平板通过局域网里的窄网关接入，延续 C 端聊天 App 的使用方式。
 
-当前 App 是 **v0.5.0-alpha.2**，配套网关是 **v0.5.0-alpha.1**（DSH `0.4.0-rc.1`）：在 v0.1.0 的局域网配对、共享会话、文字/图片对话、
+当前 App 是 **v0.5.0-alpha.3**，配套网关是 **v0.5.0-alpha.1**（DSH `0.4.0-rc.1`）：在 v0.1.0 的局域网配对、共享会话、文字/图片对话、
 流式回答、新对话与停止生成之上，语言与外观沿用 DSH 的共享偏好；本版把多选升级为
 编辑模式，加入与 DSH 两端同步的会话/工作区管理、文件夹式工作区、按 DSH 样式重做的
 原生 Markdown 渲染，并让工作区真正成为可逐级展开/收起的文件夹。v0.5 增加图形化文件夹
 浏览、可挂多个文件夹的“编辑工作区”、新对话的工作区/预设模式选择与对话权限/模型管理，
-以及 HDSHA Light / Dark 双图标和设置页切换；alpha.2 把输入区改为无胶囊的图标/字样布局，
-并把工作区、预设模式、权限、模型的默认值收进设置页。
+ 以及 HDSHA Light / Dark 双图标和设置页切换；alpha.2 把输入区改为无胶囊的图标/字样布局，
+ 并把工作区、预设模式、权限、模型的默认值收进设置页；alpha.3 将空对话页原来的方框标志与
+  “想从哪里开始？”替换为透明底 HDSHA 太阳与鲸鱼插画，随 Light / Dark 主题切换并柔化融入
+  界面，不铺整页背景。
 
 ## 已经实现
 
@@ -78,6 +80,10 @@ DSH 的 HarmonyOS 原生助手。电脑上的 DeepSeek Harness 负责模型、�
 - **HDSHA Light / Dark 图标**：采用 [HDSHA 矢量稿](docs/app-icon.md) 的 Light“雾蓝柔光”
   （`0.2.0-alpha.7`）与 Dark“深海夜光”（`0.3.0-alpha.5`）透明 PNG；`app.json5` 配置备用
   图标，设置页“应用图标”可预览并切换桌面/应用列表图标，选择保存在本机。
+- **HDSHA 空对话插画**：从同一套 Light / Dark 矢量稿移除圆角底板，只保留太阳与鲸鱼，
+  以透明插画替换空对话页原来的方框标志和引导标题；居中显示 160 × 168vp，深色不透明度
+  0.55、浅色 0.82。不铺满页面、不加额外背景或底板，有消息或生成中时不显示；素材与处理
+  见 [对话空态插画](docs/chat-artwork.md)。
 - **DSH 共享偏好（v0.2）**：Language 与 Appearance 以 DSH Host 设置为唯一来源
   （`locale.preference`、`ui-theme.preference`），在 App 改也会更新 DSH 的偏好；
   支持跟随系统及 DSH 内置 8 种语言：中文、English、日本語、Español、Français、
@@ -172,7 +178,8 @@ revision 冲突、HMR 上下文写入、工作区父级与归档/置顶元数据
 工作区、空路径与无效目录拒绝；v0.5 又覆盖文件夹浏览、工作区多文件夹/主目录保护、
 `/v1/options`，新对话的预设/模型/权限应用、失败清理和旧对话选项切换。
 真实 DSH 集成与平板真机验证见
-[v0.5.0-alpha.2 验证记录](docs/verification-v0.5.0-alpha.2.md)，历史记录保留
+[v0.5.0-alpha.3 验证记录](docs/verification-v0.5.0-alpha.3.md)，历史记录保留
+[v0.5.0-alpha.2 验证](docs/verification-v0.5.0-alpha.2.md) 与
 [v0.5.0-alpha.1 验证](docs/verification-v0.5.0-alpha.1.md)；
 DSH 0.4 的网关适配记录见
 [gateway DSH 0.4 兼容更新](gateway/docs/gateway-dsh-0.4.md)。
@@ -191,7 +198,9 @@ DSH 0.4 的网关适配记录见
 - [v0.4.0-alpha.1 验证记录](docs/verification-v0.4.0-alpha.1.md)
 - [v0.5.0-alpha.1 验证记录](docs/verification-v0.5.0-alpha.1.md)
 - [v0.5.0-alpha.2 验证记录](docs/verification-v0.5.0-alpha.2.md)
+- [v0.5.0-alpha.3 验证记录](docs/verification-v0.5.0-alpha.3.md)
 - [应用图标](docs/app-icon.md)
+- [对话空态插画](docs/chat-artwork.md)
 - [DeepSeek Android 平板版 UI 调研（复刻参考）](docs/reference-deepseek-android-ui.md)
 - [UI 重设计说明](docs/ui-redesign.md)
 - [v0.2.0-alpha.3 方案](docs/plan-v0.2.0-alpha.3.md)
@@ -199,6 +208,7 @@ DSH 0.4 的网关适配记录见
 - [v0.4.0-alpha.1 方案](docs/plan-v0.4.0-alpha.1.md)
 - [v0.5.0-alpha.1 方案](docs/plan-v0.5.0-alpha.1.md)
 - [v0.5.0-alpha.2 方案](docs/plan-v0.5.0-alpha.2.md)
+- [v0.5.0-alpha.3 方案](docs/plan-v0.5.0-alpha.3.md)
 - [v0.2.0-alpha.2 方案](docs/plan-v0.2.0-alpha.2.md)
 - [v0.2.0-alpha.1 方案](docs/plan-v0.2.0-alpha.1.md)
 - [v0.3.0-alpha.1 多模型审查记录](multi-model-review.md)

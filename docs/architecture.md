@@ -129,6 +129,11 @@ DSH Runtime：模型、工具、技能、MCP、内置/插件会话、审批
   [Dark 源](assets/hdsha-app-icon-dark.svg) 渲染；`app.json5` 的 `alternateIcons`
   声明 Light/Dark 两个备用图标，设置页“应用图标”通过 `bundleManager.setAlternateIcon`
   切换桌面/应用列表图标，选择保存在本机。详见 [应用图标](app-icon.md)。
+- **空对话页插画**：没有消息、未运行且无实时正文/思考时，对话区中央显示透明底 HDSHA
+  太阳与鲸鱼（160 × 168vp；深色 0.55 / 浅色 0.82 不透明度），替代该分支原来的
+  `BrandMark` 与“想从哪里开始？”标题；`BrandMark` Builder 继续由启动/配对页使用。
+  `dark()` 选择对应主题的 PNG；对话区仍使用原主题画布，不铺整页背景，也不添加底板、
+  边框或阴影。有消息或生成中时不渲染插画。详见 [对话空态插画](chat-artwork.md)。
 
 ## 协议
 
