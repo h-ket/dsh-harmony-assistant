@@ -5321,6 +5321,9 @@ struct Index {
             .objectFit(ImageFit.Contain)
             .opacity(this.emptyChatArtworkOpacity())
             .accessibilityText('HDSHA')
+          if (this.activeSessionId.length === 0) {
+            this.NewChatSelectors()
+          }
         }
         .width('100%')
         .layoutWeight(1)
@@ -5854,7 +5857,7 @@ struct Index {
   }
 
   @Builder
-  ConversationTopOptions() {
+  NewChatSelectors() {
     Scroll() {
       Row({ space: 12 }) {
         this.OptionEntry('workspace', 17)
@@ -5866,15 +5869,12 @@ struct Index {
     .constraintSize({ maxWidth: 620 })
     .scrollable(ScrollDirection.Horizontal)
     .scrollBar(BarState.Off)
-    .margin({ bottom: 2 })
+    .margin({ top: 8 })
   }
 
   @Builder
   Composer() {
     Column() {
-      if (this.activeSessionId.length === 0) {
-        this.ConversationTopOptions()
-      }
       Column() {
         if (this.pendingImages.length > 0) {
           Scroll() {
@@ -6505,7 +6505,7 @@ struct Index {
         (this.online ? this.t('在线', 'Online') : this.t('离线', 'Offline'))
     }
     if (kind === 'version') {
-      return '0.5.0-alpha.3'
+      return '0.5.0-alpha.4'
     }
     return ''
   }
