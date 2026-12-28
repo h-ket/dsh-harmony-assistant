@@ -62,6 +62,13 @@ import {
   translateExtra
 } from '../ui/I18n'
 
+const WIDE_LAYOUT_MIN_WIDTH: number = 840
+const SIDEBAR_DEFAULT_WIDTH: number = 270
+const SIDEBAR_MIN_WIDTH: number = 220
+const SIDEBAR_MAX_WIDTH: number = 440
+const CHAT_MIN_WIDTH: number = 420
+const PANE_RESIZER_WIDTH: number = 16
+
 @Entry
 @Component
 struct Index {
@@ -137,6 +144,9 @@ struct Index {
   @State showViewOptions: boolean = false
   @State isWide: boolean = false
   @State showSidebar: boolean = true
+  @State viewportWidth: number = 0
+  @State sidebarWidth: number = SIDEBAR_DEFAULT_WIDTH
+  @State resizingPane: boolean = false
   @State devices: DeviceInfo[] = []
   @State currentDeviceId: string = ''
   @State devicesLoading: boolean = false
@@ -231,6 +241,7 @@ struct Index {
   private legacyLanguage: string = 'system'
   private legacyAppearance: string = 'system'
   private folderBrowserRequestId: number = 0
+  private paneDragStartWidth: number = SIDEBAR_DEFAULT_WIDTH
 
   aboutToAppear(): void {
     this.refreshSystemPreferences()
@@ -331,6 +342,49 @@ struct Index {
 
   private emptyChatArtworkOpacity(): number {
     return this.dark() ? 0.55 : 0.82
+  }
+
+  private currentSidebarWidth(): number {
+    return this.clampSidebarWidth(this.sidebarWidth)
+  }
+
+  private clampSidebarWidth(width: number): number {
+    if (!Number.isFinite(width)) {
+      return SIDEBAR_DEFAULT_WIDTH
+    }
+    const viewport: number = this.viewportWidth > 0 ? this.viewportWidth : WIDE_LAYOUT_MIN_WIDTH
+    const fitMax: number = viewport - CHAT_MIN_WIDTH - PANE_RESIZER_WIDTH
+    const upper: number = Math.max(SIDEBAR_MIN_WIDTH, Math.min(SIDEBAR_MAX_WIDTH, fitMax))
+    return Math.max(SIDEBAR_MIN_WIDTH, Math.min(upper, width))
+  }
+
+  private beginPaneResize(): void {
+    this.paneDragStartWidth = this.currentSidebarWidth()
+    this.resizingPane = true
+  }
+
+  private updatePaneResize(offsetX: number): void {
+    if (!this.resizingPane) {
+      return
+    }
+    this.sidebarWidth = this.clampSidebarWidth(this.paneDragStartWidth + offsetX)
+  }
+
+  private finishPaneResize(): void {
+    if (!this.resizingPane) {
+      return
+    }
+    this.sidebarWidth = Math.round(this.clampSidebarWidth(this.sidebarWidth))
+    this.resizingPane = false
+    this.savePreference('sidebarWidth', this.sidebarWidth.toString())
+  }
+
+  private cancelPaneResize(): void {
+    if (!this.resizingPane) {
+      return
+    }
+    this.sidebarWidth = this.paneDragStartWidth
+    this.resizingPane = false
   }
 
   private fs(size: number): string {
@@ -696,6 +750,13 @@ struct Index {
       const savedFontLevel: number = parseInt(await this.store.getString('fontLevel', '3'))
       if (!isNaN(savedFontLevel) && savedFontLevel >= 0 && savedFontLevel < FONT_SCALES.length) {
         this.fontLevel = savedFontLevel
+      }
+      const savedSidebarWidth: string = await this.store.getString('sidebarWidth', '')
+      if (savedSidebarWidth.length > 0) {
+        const parsedSidebarWidth: number = Number(savedSidebarWidth)
+        if (!isNaN(parsedSidebarWidth) && Number.isFinite(parsedSidebarWidth) && parsedSidebarWidth > 0) {
+          this.sidebarWidth = parsedSidebarWidth
+        }
       }
       const savedGroupMode: string = await this.store.getString('sessionGroupMode', 'workspace')
       if (savedGroupMode === 'workspace' || savedGroupMode === 'tree' || savedGroupMode === 'flat') {
@@ -4411,6 +4472,10 @@ struct Index {
       .height('100%')
       .backgroundColor(this.pal().chatBg)
 
+      if (this.hasToken && this.isWide && this.showSidebar) {
+        this.PaneResizer()
+      }
+
       if (this.hasToken && !this.isWide && this.showSidebar) {
         Stack({ alignContent: Alignment.TopStart }) {
           Column()
@@ -4463,7 +4528,8 @@ struct Index {
     .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
     .onAreaChange((oldValue: Area, newValue: Area) => {
       const width: number = parseInt(newValue.width.toString())
-      const wide: boolean = width >= 840
+      this.viewportWidth = width
+      const wide: boolean = width >= WIDE_LAYOUT_MIN_WIDTH
       if (wide !== this.isWide) {
         this.isWide = wide
         this.showSidebar = wide
@@ -5171,6 +5237,37 @@ struct Index {
   }
 
   @Builder
+  PaneResizer() {
+    Stack({ alignContent: Alignment.Center }) {
+      Column()
+        .width(this.resizingPane ? 4 : 3)
+        .height(this.resizingPane ? 48 : 36)
+        .borderRadius(2)
+        .backgroundColor(this.resizingPane ? this.pal().accent : this.pal().border)
+    }
+    .id('pane-resizer')
+    .width(PANE_RESIZER_WIDTH)
+    .height('100%')
+    .position({ x: this.currentSidebarWidth() - PANE_RESIZER_WIDTH / 2, y: 0 })
+    .accessibilityText(this.t('调整对话列表宽度', 'Resize conversation list'))
+    .gesture(
+      PanGesture({ fingers: 1, direction: PanDirection.Horizontal, distance: 1 })
+        .onActionStart(() => {
+          this.beginPaneResize()
+        })
+        .onActionUpdate((event: GestureEvent) => {
+          this.updatePaneResize(event.offsetX)
+        })
+        .onActionEnd(() => {
+          this.finishPaneResize()
+        })
+        .onActionCancel(() => {
+          this.cancelPaneResize()
+        })
+    )
+  }
+
+  @Builder
   Sidebar() {
     Column() {
       this.SidebarHeader()
@@ -5294,7 +5391,7 @@ struct Index {
         })
       }
     }
-    .width(270)
+    .width(this.isWide ? this.currentSidebarWidth() : SIDEBAR_DEFAULT_WIDTH)
     .height('100%')
     .backgroundColor(this.pal().sidebarBg)
     .border({ width: { right: 1 }, color: this.pal().borderSoft })
@@ -6505,7 +6602,7 @@ struct Index {
         (this.online ? this.t('在线', 'Online') : this.t('离线', 'Offline'))
     }
     if (kind === 'version') {
-      return '0.5.0-alpha.4'
+      return '0.5.0-alpha.5'
     }
     return ''
   }

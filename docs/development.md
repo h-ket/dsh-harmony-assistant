@@ -20,14 +20,16 @@
 [v0.2.0-alpha.1](verification-v0.2.0-alpha.1.md) 与
 [v0.1.0](verification-v0.1.0.md)。
 
-当前 App 为 `0.5.0-alpha.4`，配套网关为 `0.5.0-alpha.1`。DSH 0.4 的适配过程与实测记录见
+当前 App 为 `0.5.0-alpha.5`，配套网关为 `0.5.0-alpha.1`。DSH 0.4 的适配过程与实测记录见
 [gateway-dsh-0.4.md](../gateway/docs/gateway-dsh-0.4.md)，v0.5 的图形化目录选择、工作区
 编辑、对话选项和图标验证见 [v0.5.0-alpha.1 验证记录](verification-v0.5.0-alpha.1.md)；
 输入区与默认设置调整见 [v0.5.0-alpha.2 验证记录](verification-v0.5.0-alpha.2.md)；
 空对话页的 HDSHA 插画、素材与 Light / Dark 真机核对见
 [v0.5.0-alpha.3 验证记录](verification-v0.5.0-alpha.3.md) 与 [对话空态插画](chat-artwork.md)；
-最新版本把工作区/预设入口移到插画下方并与插画整组居中，见
-[v0.5.0-alpha.4 验证记录](verification-v0.5.0-alpha.4.md)。
+alpha.4 把工作区/预设入口移到插画下方并与插画整组居中，见
+[v0.5.0-alpha.4 验证记录](verification-v0.5.0-alpha.4.md)；宽屏对话列表与对话页的
+可拖动分隔条、220–440vp 范围与重启持久化见
+[v0.5.0-alpha.5 验证记录](verification-v0.5.0-alpha.5.md)。
 
 ## 网关开发
 
@@ -99,7 +101,7 @@ hdc -t <设备序列号> shell aa start -a EntryAbility -b com.dshharmonyassista
 | `gateway/src/store.js` | 配对码、设备令牌哈希、持久化 |
 | `app/.../models/Models.ets` | REST/流类型与 UI 视图项映射 |
 | `app/.../service/GatewayClient.ets` | REST 客户端、GatewayError、URL 归一化 |
-| `app/.../service/LocalStore.ets` | Preferences 保存服务器地址/令牌/设备名 |
+| `app/.../service/LocalStore.ets` | Preferences 保存服务器地址、设备令牌与本机界面偏好（字体、视图、侧栏宽度等） |
 | `app/.../pages/Index.ets` | 全部页面、流式解析、状态管理、选图上传 |
 | `app/.../ui/Markdown.ets` | 无依赖 Markdown 解析（GFM 子集、任务列表、对齐表格与轻量代码高亮 token） |
 | `app/.../ui/DesignSystem.ets` | 主题 palette 与字体档位 |

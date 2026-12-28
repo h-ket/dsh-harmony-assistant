@@ -350,7 +350,8 @@ const EXTRA_STRINGS: LocaleTables = {
     "Archive all conversations": "すべての会話をアーカイブ",
     "Archive workspace": "ワークスペースをアーカイブ",
     "Delete": "削除",
-    "Rename": "名前を変更"
+    "Rename": "名前を変更",
+    "Resize conversation list": "会話リストの幅を調整"
   },
   es: {
     " hr ago": " h atrás",
@@ -647,7 +648,8 @@ const EXTRA_STRINGS: LocaleTables = {
     "Archive all conversations": "Archivar todas las conversaciones",
     "Archive workspace": "Archivar espacio de trabajo",
     "Delete": "Eliminar",
-    "Rename": "Cambiar nombre"
+    "Rename": "Cambiar nombre",
+    "Resize conversation list": "Cambiar el ancho de la lista de conversaciones"
   },
   fr: {
     " hr ago": " h",
@@ -944,7 +946,8 @@ const EXTRA_STRINGS: LocaleTables = {
     "Archive all conversations": "Archiver toutes les conversations",
     "Archive workspace": "Archiver l’espace de travail",
     "Delete": "Supprimer",
-    "Rename": "Renommer"
+    "Rename": "Renommer",
+    "Resize conversation list": "Redimensionner la liste des conversations"
   },
   de: {
     " hr ago": " Std.",
@@ -1241,7 +1244,8 @@ const EXTRA_STRINGS: LocaleTables = {
     "Archive all conversations": "Alle Unterhaltungen archivieren",
     "Archive workspace": "Arbeitsbereich archivieren",
     "Delete": "Löschen",
-    "Rename": "Umbenennen"
+    "Rename": "Umbenennen",
+    "Resize conversation list": "Breite der Unterhaltungsliste ändern"
   },
   ru: {
     " hr ago": " ч назад",
@@ -1538,7 +1542,8 @@ const EXTRA_STRINGS: LocaleTables = {
     "Archive all conversations": "Архивировать все диалоги",
     "Archive workspace": "Архивировать рабочую область",
     "Delete": "Удалить",
-    "Rename": "Переименовать"
+    "Rename": "Переименовать",
+    "Resize conversation list": "Изменить ширину списка диалогов"
   },
   pt: {
     " hr ago": " h atrás",
@@ -1835,7 +1840,8 @@ const EXTRA_STRINGS: LocaleTables = {
     "Archive all conversations": "Arquivar todas as conversas",
     "Archive workspace": "Arquivar espaço de trabalho",
     "Delete": "Excluir",
-    "Rename": "Renomear"
+    "Rename": "Renomear",
+    "Resize conversation list": "Redimensionar a lista de conversas"
   }
 }
 
