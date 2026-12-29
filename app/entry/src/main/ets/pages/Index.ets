@@ -202,14 +202,11 @@ struct Index {
   @State newChatModelProvider: string = ''
   @State newChatModelId: string = ''
   @State newChatReasoningEffort: string = ''
-  @State showConversationOptions: boolean = false
-  @State conversationOptionsPage: string = 'main'
-  @State optionsSheetBusy: boolean = false
-  @State optionsSheetError: string = ''
-  @State modelDraftProvider: string = ''
-  @State modelDraftId: string = ''
-  @State modelDraftName: string = ''
-  @State modelDraftEffort: string = ''
+  @State chatOptionPopupVisible: boolean = false
+  @State chatOptionPopupKind: string = ''
+  @State chatOptionPopupPage: string = 'main'
+  @State chatOptionBusy: boolean = false
+  @State chatOptionError: string = ''
   @State defaultWorkspaceChoice: string = ''
   @State defaultPresetChoice: string = ''
   @State defaultPermissionChoice: string = ''
@@ -343,6 +340,7 @@ struct Index {
   private longPressOpenedKey: string = ''
   private longPressClearTimer: number = -1
   private copyResetTimer: number = -1
+  private chatOptionPendingPage: string = ''
   private languageRevision: number = 0
   private appearanceRevision: number = 0
   private legacyLanguage: string = 'system'
@@ -2396,6 +2394,42 @@ struct Index {
     return this.modelSelectionLabel(this.currentModelSelection())
   }
 
+  private currentModelNameLabel(): string {
+    const selection: ModelSelection = this.currentModelSelection()
+    if (selection.provider.length === 0 || selection.model.length === 0) {
+      return this.t('默认模型', 'Default model')
+    }
+    return this.modelDisplayName(selection.provider, selection.model)
+  }
+
+  private currentReasoningEffortValue(): string {
+    const selection: ModelSelection = this.currentModelSelection()
+    if (selection.provider.length === 0 || selection.model.length === 0) {
+      return ''
+    }
+    return selection.reasoningEffort !== undefined ? selection.reasoningEffort : ''
+  }
+
+  private currentReasoningEffortLabel(): string {
+    const selection: ModelSelection = this.currentModelSelection()
+    if (selection.provider.length === 0 || selection.model.length === 0) {
+      return this.t('默认', 'Default')
+    }
+    const effort: string = this.currentReasoningEffortValue()
+    if (effort.length === 0) {
+      return this.t('默认', 'Default')
+    }
+    return this.modelEffortName(selection.provider, selection.model, effort)
+  }
+
+  private currentReasoningEfforts(): ModelReasoningEffort[] {
+    const selection: ModelSelection = this.currentModelSelection()
+    if (selection.provider.length === 0 || selection.model.length === 0) {
+      return []
+    }
+    return this.modelEffortsFor(selection.provider, selection.model)
+  }
+
   private modelSelectionLabel(selection: ModelSelection): string {
     if (selection.provider.length === 0 || selection.model.length === 0) {
       return this.t('默认模型', 'Default model')
@@ -2425,52 +2459,66 @@ struct Index {
     return value.length > 0 ? this.permissionDisplayName(value) : this.t('默认权限', 'Default permission')
   }
 
-  private openConversationOptionPage(page: string): void {
-    if (this.client === null) {
+  private openConversationOptionPage(kind: string): void {
+    if (this.client === null || this.chatOptionBusy) {
       return
     }
-    this.showConversationOptions = true
-    this.conversationOptionsPage = page
-    this.optionsSheetError = ''
+    if (this.chatOptionPopupVisible && this.chatOptionPopupKind === kind) {
+      this.closeChatOptionPopup()
+      return
+    }
+    this.chatOptionPendingPage = ''
+    this.chatOptionPopupKind = kind
+    this.chatOptionPopupPage = 'main'
+    this.chatOptionError = ''
+    this.chatOptionPopupVisible = true
     if (!this.conversationOptionsLoaded) {
       this.loadConversationOptions()
     }
   }
 
-  private closeConversationOptions(): void {
-    if (this.optionsSheetBusy) {
+  private closeChatOptionPopup(): void {
+    this.chatOptionPendingPage = ''
+    this.chatOptionPopupVisible = false
+    this.chatOptionPopupKind = ''
+    this.chatOptionPopupPage = 'main'
+    this.chatOptionError = ''
+  }
+
+  private switchChatOptionPage(page: string): void {
+    if (this.chatOptionBusy || this.chatOptionPopupKind !== 'model') {
       return
     }
-    this.showConversationOptions = false
-    this.conversationOptionsPage = 'main'
-    this.optionsSheetError = ''
+    if (this.chatOptionPopupPage === page) {
+      return
+    }
+    // Fade the current popup out; its hide event then fades the new page in
+    // through the same anchor, so switching never hard-cuts or races a timer.
+    this.chatOptionError = ''
+    this.chatOptionPendingPage = page
+    this.chatOptionPopupVisible = false
   }
 
-  private optionsSheetTitle(): string {
-    if (this.conversationOptionsPage === 'workspace') {
-      return this.t('选择工作区', 'Choose workspace')
+  private onChatOptionPopupStateChange(event: PopupStateChangeParam, kind: string): void {
+    if (event.isVisible) {
+      return
     }
-    if (this.conversationOptionsPage === 'preset') {
-      return this.t('预设模式', 'Preset mode')
+    if (this.chatOptionPopupKind !== kind) {
+      return
     }
-    if (this.conversationOptionsPage === 'model') {
-      return this.t('模型', 'Model')
+    if (this.chatOptionPendingPage.length > 0) {
+      const next: string = this.chatOptionPendingPage
+      this.chatOptionPendingPage = ''
+      this.chatOptionPopupPage = next
+      this.chatOptionPopupVisible = true
+      return
     }
-    if (this.conversationOptionsPage === 'effort') {
-      return this.modelDraftName.length > 0 ? this.modelDraftName : this.t('思考强度', 'Reasoning effort')
+    if (this.chatOptionPopupVisible) {
+      this.chatOptionPopupVisible = false
+      this.chatOptionPopupKind = ''
+      this.chatOptionPopupPage = 'main'
+      this.chatOptionError = ''
     }
-    if (this.conversationOptionsPage === 'permission') {
-      return this.t('对话权限', 'Conversation permission')
-    }
-    return this.t('对话选项', 'Conversation options')
-  }
-
-  private optionsMainNote(): string {
-    if (this.activeSessionId.length === 0) {
-      return this.t('这些选项会在发送第一条消息时生效。',
-        'These options apply when you send the first message.')
-    }
-    return this.t('更改会立即应用到当前对话。', 'Changes apply to the current conversation immediately.')
   }
 
   private presetOptionDetail(preset: AgentPresetOption): string {
@@ -2482,30 +2530,24 @@ struct Index {
   }
 
   private onOptionsChoice(kind: string, value: string): void {
-    if (this.optionsSheetBusy) {
+    if (this.chatOptionBusy) {
       return
     }
     if (kind === 'workspace') {
       this.newChatWorkspaceId = value
-      this.optionsSheetError = ''
-      this.conversationOptionsPage = 'main'
+      this.closeChatOptionPopup()
     } else if (kind === 'preset') {
       this.newChatPresetId = value
-      this.optionsSheetError = ''
-      this.conversationOptionsPage = 'main'
+      this.closeChatOptionPopup()
     } else if (kind === 'permission') {
+      if (value === this.currentPermissionValue()) {
+        this.closeChatOptionPopup()
+        return
+      }
       this.requestPermissionChoice(value)
     } else if (kind === 'effort') {
       this.chooseModelEffort(value)
     }
-  }
-
-  private optionsPageBack(): void {
-    if (this.optionsSheetBusy) {
-      return
-    }
-    this.optionsSheetError = ''
-    this.conversationOptionsPage = 'main'
   }
 
   private updateSessionOptionsInList(sessionId: string, model?: ModelSelection, permission?: string): void {
@@ -2539,58 +2581,57 @@ struct Index {
       this.newChatModelProvider = selection.provider
       this.newChatModelId = selection.model
       this.newChatReasoningEffort = selection.reasoningEffort !== undefined ? selection.reasoningEffort : ''
-      this.optionsSheetError = ''
-      this.conversationOptionsPage = 'main'
+      this.closeChatOptionPopup()
       return
     }
-    if (this.optionsSheetBusy || this.client === null) {
+    if (this.chatOptionBusy || this.client === null) {
       return
     }
     const sessionId: string = this.activeSessionId
-    this.optionsSheetBusy = true
-    this.optionsSheetError = ''
+    this.chatOptionBusy = true
+    this.chatOptionError = ''
     try {
       const result = await this.client.updateSessionModel(sessionId, selection)
       const selected: ModelSelection = result.model !== undefined ? result.model : selection
       this.updateSessionOptionsInList(sessionId, selected, undefined)
-      this.conversationOptionsPage = 'main'
+      this.closeChatOptionPopup()
     } catch (e) {
-      this.optionsSheetError = this.gatewayErrorMessage(e as Error)
+      this.chatOptionError = this.gatewayErrorMessage(e as Error)
     } finally {
-      this.optionsSheetBusy = false
+      this.chatOptionBusy = false
     }
   }
 
-  private async chooseModelOption(provider: string, modelId: string, name: string): Promise<void> {
-    this.modelDraftProvider = provider
-    this.modelDraftId = modelId
-    this.modelDraftName = name
-    const model: ModelCatalogModel | undefined = this.findModel(provider, modelId)
-    if (model !== undefined && model.reasoning !== undefined) {
-      const efforts: ModelReasoningEffort[] = model.reasoning.efforts !== undefined ? model.reasoning.efforts : []
-      if (efforts.length > 0) {
-        this.modelDraftEffort = model.reasoning.defaultEffort !== undefined ? model.reasoning.defaultEffort : ''
-        this.optionsSheetError = ''
-        this.conversationOptionsPage = 'effort'
-        return
-      }
+  private async chooseModelOption(provider: string, modelId: string): Promise<void> {
+    if (this.chatOptionBusy) {
+      return
     }
-    await this.commitModelSelection(this.makeModelSelection(provider, modelId, ''))
+    const current: ModelSelection = this.currentModelSelection()
+    if (current.provider === provider && current.model === modelId) {
+      this.closeChatOptionPopup()
+      return
+    }
+    let effort: string = ''
+    const model: ModelCatalogModel | undefined = this.findModel(provider, modelId)
+    if (model !== undefined && model.reasoning !== undefined && model.reasoning.defaultEffort !== undefined) {
+      effort = this.normalizedStoredEffort(provider, modelId, model.reasoning.defaultEffort)
+    }
+    await this.commitModelSelection(this.makeModelSelection(provider, modelId, effort))
   }
 
   private async chooseModelEffort(effort: string): Promise<void> {
-    if (this.modelDraftProvider.length === 0 || this.modelDraftId.length === 0) {
+    if (this.chatOptionBusy) {
       return
     }
-    await this.commitModelSelection(this.makeModelSelection(this.modelDraftProvider, this.modelDraftId, effort))
-  }
-
-  private modelDraftEfforts(): ModelReasoningEffort[] {
-    const model: ModelCatalogModel | undefined = this.findModel(this.modelDraftProvider, this.modelDraftId)
-    if (model !== undefined && model.reasoning !== undefined && model.reasoning.efforts !== undefined) {
-      return model.reasoning.efforts
+    const current: ModelSelection = this.currentModelSelection()
+    if (current.provider.length === 0 || current.model.length === 0) {
+      return
     }
-    return []
+    if (effort === this.currentReasoningEffortValue()) {
+      this.closeChatOptionPopup()
+      return
+    }
+    await this.commitModelSelection(this.makeModelSelection(current.provider, current.model, effort))
   }
 
   private modelChoiceSelected(provider: string, modelId: string): boolean {
@@ -2603,7 +2644,7 @@ struct Index {
   }
 
   private requestPermissionChoice(value: string): void {
-    if (this.optionsSheetBusy) {
+    if (this.chatOptionBusy) {
       return
     }
     if (!this.permissionNeedsConfirm(value)) {
@@ -2637,25 +2678,24 @@ struct Index {
   private async commitPermissionSelection(value: string): Promise<void> {
     if (this.activeSessionId.length === 0) {
       this.newChatPermission = value
-      this.optionsSheetError = ''
-      this.conversationOptionsPage = 'main'
+      this.closeChatOptionPopup()
       return
     }
-    if (this.optionsSheetBusy || this.client === null) {
+    if (this.chatOptionBusy || this.client === null) {
       return
     }
     const sessionId: string = this.activeSessionId
-    this.optionsSheetBusy = true
-    this.optionsSheetError = ''
+    this.chatOptionBusy = true
+    this.chatOptionError = ''
     try {
       const result = await this.client.updateSessionPermission(sessionId, value)
       const selected: string = result.permission !== undefined ? result.permission : value
       this.updateSessionOptionsInList(sessionId, undefined, selected)
-      this.conversationOptionsPage = 'main'
+      this.closeChatOptionPopup()
     } catch (e) {
-      this.optionsSheetError = this.gatewayErrorMessage(e as Error)
+      this.chatOptionError = this.gatewayErrorMessage(e as Error)
     } finally {
-      this.optionsSheetBusy = false
+      this.chatOptionBusy = false
     }
   }
 
@@ -2696,11 +2736,11 @@ struct Index {
     if (mode === 'defaults') {
       return this.settingsModelDraftEffort === effort
     }
-    return this.modelDraftEffort === effort
+    return this.currentReasoningEffortValue() === effort
   }
 
   private optionPickerBusy(mode: string): boolean {
-    return mode === 'defaults' ? this.settingsDefaultsBusy : this.optionsSheetBusy
+    return mode === 'defaults' ? this.settingsDefaultsBusy : this.chatOptionBusy
   }
 
   private modelEffortsFor(provider: string, modelId: string): ModelReasoningEffort[] {
@@ -5515,9 +5555,6 @@ struct Index {
       if (this.showViewOptions) {
         this.SessionViewOptionsSheet()
       }
-      if (this.showConversationOptions) {
-        this.ConversationOptionsSheet()
-      }
       if (this.showSettings) {
         this.SettingsView()
       }
@@ -7033,9 +7070,24 @@ struct Index {
     .constraintSize({ maxWidth: this.optionEntryMaxWidth(kind) })
     .padding({ left: 4, right: 4, top: 6, bottom: 6 })
     .alignItems(VerticalAlign.Center)
-    .enabled(!this.optionsSheetBusy)
+    .enabled(!this.chatOptionBusy)
     .onClick(() => {
       this.openConversationOptionPage(kind)
+    })
+    .bindPopup(this.chatOptionPopupVisible && this.chatOptionPopupKind === kind, {
+      builder: this.ChatOptionPopup,
+      placement: kind === 'workspace' || kind === 'preset' ? Placement.Bottom : Placement.Top,
+      enableArrow: false,
+      autoCancel: true,
+      mask: false,
+      popupColor: this.pal().card,
+      radius: 16,
+      width: 300,
+      backgroundBlurStyle: BlurStyle.NONE,
+      transition: this.rowMenuTransition(),
+      onStateChange: (event: PopupStateChangeParam) => {
+        this.onChatOptionPopupStateChange(event, kind)
+      }
     })
   }
 
@@ -7191,45 +7243,7 @@ struct Index {
   }
 
   @Builder
-  OptionsSheetHeader() {
-    Row() {
-      if (this.conversationOptionsPage === 'main') {
-        Blank()
-          .width(40)
-      } else {
-        Stack({ alignContent: Alignment.Center }) {
-          this.AppIcon('chevron_left', 20, 'primary')
-        }
-        .width(40)
-        .height(40)
-        .borderRadius(20)
-        .accessibilityText(this.t('返回', 'Back'))
-        .onClick(() => {
-          this.optionsPageBack()
-        })
-      }
-      Text(this.optionsSheetTitle())
-        .fontSize(this.fs(18))
-        .fontWeight(FontWeight.Medium)
-        .fontColor(this.pal().text)
-        .layoutWeight(1)
-        .textAlign(TextAlign.Center)
-      Text(this.t('完成', 'Done'))
-        .fontSize(this.fs(14))
-        .fontColor(this.optionsSheetBusy ? this.pal().textMuted : this.pal().accent)
-        .padding(8)
-        .onClick(() => {
-          this.closeConversationOptions()
-        })
-    }
-    .width('100%')
-    .height(48)
-    .padding({ left: 10, right: 10 })
-    .alignItems(VerticalAlign.Center)
-  }
-
-  @Builder
-  OptionsSummaryRow(kind: string, label: string, value: string) {
+  ChatOptionSummaryRow(page: string, label: string, value: string) {
     Row() {
       Column() {
         Text(label)
@@ -7237,7 +7251,7 @@ struct Index {
           .fontColor(this.pal().textMuted)
           .width('100%')
         Text(value)
-          .fontSize(this.fs(16))
+          .fontSize(this.fs(15))
           .fontWeight(FontWeight.Medium)
           .fontColor(this.pal().text)
           .maxLines(1)
@@ -7250,17 +7264,211 @@ struct Index {
       this.AppIcon('chevron_right', 16, 'muted')
     }
     .width('100%')
-    .padding({ left: 14, right: 12, top: 12, bottom: 12 })
-    .backgroundColor(this.pal().card)
-    .borderRadius(16)
-    .margin({ bottom: 8 })
-    .enabled(!this.optionsSheetBusy)
+    .padding({ left: 10, right: 8, top: 9, bottom: 9 })
+    .enabled(!this.chatOptionBusy)
     .onClick(() => {
-      if (!this.optionsSheetBusy) {
-        this.conversationOptionsPage = kind
-        this.optionsSheetError = ''
+      if (!this.chatOptionBusy) {
+        this.switchChatOptionPage(page)
       }
     })
+  }
+
+  @Builder
+  ChatOptionPopup() {
+    Column() {
+      if (this.conversationOptionsLoading && !this.conversationOptionsLoaded) {
+        Row() {
+          LoadingProgress()
+            .width(16)
+            .height(16)
+            .color(this.pal().accent)
+          Text(this.t('读取对话选项…', 'Loading conversation options…'))
+            .fontSize(this.fs(12))
+            .fontColor(this.pal().textSecondary)
+            .margin({ left: 8 })
+        }
+        .width('100%')
+        .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+      }
+      if (this.chatOptionError.length > 0 ||
+        (!this.conversationOptionsLoaded && this.conversationOptionsError.length > 0)) {
+        Text(this.chatOptionError.length > 0 ? this.chatOptionError : this.conversationOptionsError)
+          .fontSize(this.fs(12))
+          .lineHeight(this.fs(18))
+          .fontColor(this.pal().danger)
+          .width('100%')
+          .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+      }
+      if (this.chatOptionPopupKind === 'workspace') {
+        this.ChatOptionWorkspaceList()
+      } else if (this.chatOptionPopupKind === 'preset') {
+        this.ChatOptionPresetList()
+      } else if (this.chatOptionPopupKind === 'permission') {
+        this.ChatOptionPermissionList()
+      } else if (this.chatOptionPopupKind === 'model') {
+        if (this.chatOptionPopupPage === 'models') {
+          this.ChatOptionModelList()
+        } else if (this.chatOptionPopupPage === 'effort') {
+          this.ChatOptionEffortList()
+        } else {
+          this.ChatOptionModelMain()
+        }
+      }
+    }
+    .width('100%')
+    .padding({ top: 6, bottom: 6 })
+    .backgroundColor(this.pal().card)
+    .borderRadius(16)
+    .shadow({ radius: 28, color: this.pal().floatingShadow, offsetY: 10 })
+  }
+
+  @Builder
+  ChatOptionModelMain() {
+    Column() {
+      this.ChatOptionSummaryRow('models', this.t('模型', 'Model'), this.currentModelNameLabel())
+      this.ChatOptionSummaryRow('effort', this.t('推理等级', 'Reasoning effort'), this.currentReasoningEffortLabel())
+    }
+    .width('100%')
+    .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+  }
+
+  @Builder
+  ChatOptionWorkspaceList() {
+    Scroll() {
+      Column() {
+        if (this.workspaces.length === 0) {
+          Text(this.t('没有可用的工作区', 'No workspaces are available.'))
+            .fontSize(this.fs(13))
+            .fontColor(this.pal().textSecondary)
+            .padding(16)
+        }
+        ForEach(this.workspaces, (workspace: WorkspaceInfo) => {
+          this.OptionsChoiceRow('workspace', workspace.id, workspace.title, workspace.path,
+            this.optionValueSelected('workspace', workspace.id, 'chat'), true, 'chat')
+        }, (workspace: WorkspaceInfo): string => workspace.id)
+      }
+      .width('100%')
+      .padding({ left: 6, right: 6, top: 2 })
+    }
+    .width('100%')
+    .constraintSize({ maxHeight: 380 })
+    .align(Alignment.Top)
+    .scrollBar(BarState.Off)
+  }
+
+  @Builder
+  ChatOptionPresetList() {
+    Scroll() {
+      Column() {
+        if (this.presetItems().length === 0) {
+          Text(this.t('当前 DSH 没有可用的预设模式', 'No preset modes are available in DSH right now.'))
+            .fontSize(this.fs(13))
+            .fontColor(this.pal().textSecondary)
+            .padding(16)
+        }
+        ForEach(this.presetItems(), (preset: AgentPresetOption) => {
+          this.OptionsChoiceRow('preset', preset.id, preset.name, this.presetOptionDetail(preset),
+            this.optionValueSelected('preset', preset.id, 'chat'), preset.available !== false, 'chat')
+        }, (preset: AgentPresetOption): string => preset.id)
+      }
+      .width('100%')
+      .padding({ left: 6, right: 6, top: 2 })
+    }
+    .width('100%')
+    .constraintSize({ maxHeight: 380 })
+    .align(Alignment.Top)
+    .scrollBar(BarState.Off)
+  }
+
+  @Builder
+  ChatOptionPermissionList() {
+    Scroll() {
+      Column() {
+        ForEach(this.permissionOptions(), (option: PermissionOption) => {
+          this.OptionsChoiceRow('permission', option.value, this.permissionDisplayName(option.value),
+            option.description !== undefined ? option.description : '',
+            this.optionValueSelected('permission', option.value, 'chat'), true, 'chat')
+        }, (option: PermissionOption): string => option.value)
+        Text(this.t('权限由电脑上的 DSH 执行；“完全访问”会跳过审批，请谨慎选择。',
+          'Permissions are enforced by DSH on your computer. "Full access" skips approvals; choose it carefully.'))
+          .fontSize(this.fs(12))
+          .lineHeight(this.fs(18))
+          .fontColor(this.pal().textMuted)
+          .width('100%')
+          .padding({ left: 6, right: 6, top: 4, bottom: 2 })
+      }
+      .width('100%')
+      .padding({ left: 6, right: 6, top: 2 })
+    }
+    .width('100%')
+    .constraintSize({ maxHeight: 380 })
+    .align(Alignment.Top)
+    .scrollBar(BarState.Off)
+  }
+
+  @Builder
+  ChatOptionModelList() {
+    Scroll() {
+      Column() {
+        if (this.modelGroups().length === 0) {
+          Text(this.t('当前 DSH 没有可用的模型', 'No models are available in DSH right now.'))
+            .fontSize(this.fs(13))
+            .fontColor(this.pal().textSecondary)
+            .padding(16)
+        }
+        ForEach(this.modelGroups(), (group: ModelProviderGroup) => {
+          Text(group.name)
+            .fontSize(this.fs(12))
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.pal().textMuted)
+            .width('100%')
+            .padding({ left: 4, top: 8, bottom: 4 })
+          ForEach(this.modelModels(group), (model: ModelCatalogModel) => {
+            this.ModelChoiceRow(group.id, model, 'chat')
+          }, (model: ModelCatalogModel): string => group.id + ':' + model.id)
+        }, (group: ModelProviderGroup): string => group.id)
+      }
+      .width('100%')
+      .padding({ left: 6, right: 6, top: 2 })
+    }
+    .width('100%')
+    .constraintSize({ maxHeight: 380 })
+    .align(Alignment.Top)
+    .scrollBar(BarState.Off)
+  }
+
+  @Builder
+  ChatOptionEffortList() {
+    Scroll() {
+      Column() {
+        Text(this.currentModelNameLabel())
+          .fontSize(this.fs(15))
+          .fontWeight(FontWeight.Medium)
+          .fontColor(this.pal().text)
+          .width('100%')
+          .padding({ left: 4, right: 4, top: 4 })
+        Text(this.t('选择这个模型使用的思考强度。', 'Choose the reasoning effort for this model.'))
+          .fontSize(this.fs(12))
+          .lineHeight(this.fs(18))
+          .fontColor(this.pal().textMuted)
+          .width('100%')
+          .padding({ left: 4, right: 4, top: 2, bottom: 6 })
+        this.OptionsChoiceRow('effort', '', this.t('默认', 'Default'),
+          this.t('使用模型的默认思考强度', 'Use the model\'s default reasoning effort'),
+          this.modelEffortSelected('', 'chat'), true, 'chat')
+        ForEach(this.currentReasoningEfforts(), (effort: ModelReasoningEffort) => {
+          this.OptionsChoiceRow('effort', effort.id, effort.name,
+            effort.description !== undefined ? effort.description : '',
+            this.modelEffortSelected(effort.id, 'chat'), true, 'chat')
+        }, (effort: ModelReasoningEffort): string => effort.id)
+      }
+      .width('100%')
+      .padding({ left: 6, right: 6, top: 2 })
+    }
+    .width('100%')
+    .constraintSize({ maxHeight: 380 })
+    .align(Alignment.Top)
+    .scrollBar(BarState.Off)
   }
 
   @Builder
@@ -7350,36 +7558,10 @@ struct Index {
         if (mode === 'defaults') {
           this.chooseDefaultModelOption(provider, model.id, model.name)
         } else {
-          this.chooseModelOption(provider, model.id, model.name)
+          this.chooseModelOption(provider, model.id)
         }
       }
     })
-  }
-
-  @Builder
-  OptionsMainPage() {
-    Scroll() {
-      Column() {
-        if (this.activeSessionId.length === 0) {
-          this.OptionsSummaryRow('workspace', this.t('工作区', 'Workspace'), this.newChatWorkspaceLabel())
-          this.OptionsSummaryRow('preset', this.t('预设模式', 'Preset mode'), this.newChatPresetLabel())
-        }
-        this.OptionsSummaryRow('model', this.t('模型', 'Model'), this.currentModelLabel())
-        this.OptionsSummaryRow('permission', this.t('权限', 'Permission'), this.currentPermissionLabel())
-        Text(this.optionsMainNote())
-          .fontSize(this.fs(12))
-          .lineHeight(this.fs(18))
-          .fontColor(this.pal().textMuted)
-          .width('100%')
-          .padding({ left: 6, right: 6, top: 8 })
-      }
-      .width('100%')
-      .padding({ bottom: 18 })
-    }
-    .layoutWeight(1)
-    .align(Alignment.Top)
-    .width('100%')
-    .scrollBar(BarState.Off)
   }
 
   @Builder
@@ -7465,7 +7647,7 @@ struct Index {
   OptionsEffortPage(mode: string) {
     Scroll() {
       Column() {
-        if (mode === 'defaults' && this.settingsModelDraftName.length > 0) {
+        if (this.settingsModelDraftName.length > 0) {
           Text(this.settingsModelDraftName)
             .fontSize(this.fs(15))
             .fontWeight(FontWeight.Medium)
@@ -7482,8 +7664,7 @@ struct Index {
         this.OptionsChoiceRow('effort', '', this.t('默认', 'Default'),
           this.t('使用模型的默认思考强度', 'Use the model\'s default reasoning effort'),
           this.modelEffortSelected('', mode), true, mode)
-        ForEach(mode === 'defaults' ? this.settingsModelDraftEfforts() : this.modelDraftEfforts(),
-          (effort: ModelReasoningEffort) => {
+        ForEach(this.settingsModelDraftEfforts(), (effort: ModelReasoningEffort) => {
           this.OptionsChoiceRow('effort', effort.id, effort.name,
             effort.description !== undefined ? effort.description : '',
             this.modelEffortSelected(effort.id, mode), true, mode)
@@ -7522,65 +7703,6 @@ struct Index {
     .align(Alignment.Top)
     .width('100%')
     .scrollBar(BarState.Off)
-  }
-
-  @Builder
-  ConversationOptionsSheet() {
-    Stack({ alignContent: Alignment.Bottom }) {
-      Column()
-        .width('100%')
-        .height('100%')
-        .backgroundColor(this.pal().scrim)
-        .onClick(() => {
-          this.closeConversationOptions()
-        })
-      Column() {
-        this.OptionsSheetHeader()
-        if (this.conversationOptionsLoading) {
-          Row() {
-            LoadingProgress()
-              .width(20)
-              .height(20)
-              .color(this.pal().accent)
-            Text(this.t('读取对话选项…', 'Loading conversation options…'))
-              .fontSize(this.fs(12))
-              .fontColor(this.pal().textSecondary)
-              .margin({ left: 8 })
-          }
-          .width('100%')
-          .padding({ left: 8, right: 8, top: 2, bottom: 6 })
-        }
-        if (this.optionsSheetError.length > 0) {
-          Text(this.optionsSheetError)
-            .fontSize(this.fs(12))
-            .lineHeight(this.fs(18))
-            .fontColor(this.pal().danger)
-            .width('100%')
-            .padding({ left: 8, right: 8, top: 4, bottom: 6 })
-        }
-        if (this.conversationOptionsPage === 'workspace') {
-          this.OptionsWorkspacePage('chat')
-        } else if (this.conversationOptionsPage === 'preset') {
-          this.OptionsPresetPage('chat')
-        } else if (this.conversationOptionsPage === 'model') {
-          this.OptionsModelPage('chat')
-        } else if (this.conversationOptionsPage === 'effort') {
-          this.OptionsEffortPage('chat')
-        } else if (this.conversationOptionsPage === 'permission') {
-          this.OptionsPermissionPage('chat')
-        } else {
-          this.OptionsMainPage()
-        }
-      }
-      .width('100%')
-      .height('78%')
-      .constraintSize({ maxWidth: CONTENT_MAX_WIDTH })
-      .padding({ left: 18, right: 18, top: 8, bottom: 18 })
-      .backgroundColor(this.pal().settingsBg)
-      .borderRadius({ topLeft: 26, topRight: 26 })
-    }
-    .width('100%')
-    .height('100%')
   }
 
   @Builder
@@ -7688,7 +7810,7 @@ struct Index {
         (this.online ? this.t('在线', 'Online') : this.t('离线', 'Offline'))
     }
     if (kind === 'version') {
-    return '0.6.0-alpha.5'
+    return '0.6.0-alpha.6'
     }
     if (kind === 'models') {
       if (!this.modelsLoaded) {
@@ -7783,6 +7905,9 @@ struct Index {
       enableArrow: false,
       autoCancel: true,
       popupColor: this.pal().card,
+      radius: 16,
+      backgroundBlurStyle: BlurStyle.NONE,
+      transition: this.rowMenuTransition(),
       onStateChange: (event: PopupStateChangeParam) => {
         this.showAppearanceMenu = event.isVisible
       }
@@ -7800,7 +7925,7 @@ struct Index {
     .padding({ top: 6, bottom: 6 })
     .backgroundColor(this.pal().card)
     .borderRadius(16)
-    .shadow({ radius: 24, color: this.pal().shadow, offsetY: 8 })
+    .shadow({ radius: 28, color: this.pal().floatingShadow, offsetY: 10 })
   }
 
   @Builder

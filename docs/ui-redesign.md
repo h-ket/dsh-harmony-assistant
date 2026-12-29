@@ -341,3 +341,41 @@
 - **短过渡动画**：新增 `rowMenuTransition()`，弹出时 130ms 透明度 + 0.96→1 轻微
   缩放（`Curve.EaseOut`），退出时 90ms 淡出（`Curve.EaseIn`），作用于工作区与对话
   两个行菜单的 `bindPopup` `transition` 字段，避免弹出瞬间闪烁。
+
+## v0.6.0-alpha.6：外观与对话区小弹窗、模型/推理等级两级选择
+
+- **设置“外观”弹窗**：与行菜单同样关闭 `bindPopup` 的背景模糊材质
+  （`backgroundBlurStyle: BlurStyle.NONE`），`radius` 与卡片同为 16vp，改用
+  `floatingShadow` 柔和投影，并加上 `rowMenuTransition()` 的 130ms 淡入/轻微缩放
+  与 90ms 淡出；深色圆角放大检查无浅灰亮边。
+- **对话区小弹窗**：新对话的工作区、预设模式与输入区底部的权限、模型入口共用
+  `ChatOptionPopup()`，通过各自 `OptionEntry` 的 `bindPopup` 打开：300vp 宽、
+  无箭头、无遮罩、16vp 圆角、卡片同色、无背景模糊、`floatingShadow` 与同一短过渡。
+  工作区/预设从选择器向下弹出，权限/模型从输入区向上弹出，列表超过约 380vp 时在
+  弹窗内滚动。选中项沿用 `accentSoft` 圆角底与 accent 对勾；未选中项为卡片底色。
+  原底部“对话选项”整宽弹层（`ConversationOptionsSheet`、`OptionsMainPage`、
+  `OptionsSummaryRow`、`OptionsSheetHeader`）已移除；设置里的“新对话默认”仍使用
+  原有全屏选择页（`Options*Page('defaults')`），复用同一套选项行。
+- **模型入口两行**：模型入口先弹出“模型”（当前模型名）与“推理等级”（当前档位，
+  未指定时显示“默认”）两行。点击“模型”切到按提供商分组的模型列表；选中后直接应用
+  到新对话草稿或当前会话，并带入该模型目录中的默认推理等级（无默认档位时提交空值，
+  由 DSH 使用模型默认）。重新点击当前模型只关闭弹窗，不重置已有档位。
+- **推理等级随模型变化**：推理等级弹窗读取当前选择对应模型的
+  `reasoning.efforts`，提供“默认”与模型实际支持的档位；例如 DeepSeek-V4.1-Flash
+  为 Off/Low/High/Max，Qwen3.8 Flash 为 Off/Minimal/Low/Medium/High，
+  DeepSeek V4.1 Flash 1017 为 Low/High/Max。选择“默认”提交空档位；无可用档位的
+  模型仍可查看并选择“默认”。设置里的“新对话默认”保留原 `settingsModelDraft*`
+  草稿与自动进入档位页的流程。
+- **淡出后淡入切换**：点击两行之一时先把 `chatOptionPopupVisible` 置为 false，
+  等 `bindPopup` 的 `onStateChange` 报告旧弹窗已隐藏后，再在同一锚点切换
+  `chatOptionPopupPage` 并重新显示；旧弹窗 90ms 淡出，新弹窗 130ms 淡入并缩放。
+  切换不由定时器驱动，因此不会与隐藏事件竞态。点击外部或再次点击同一入口仍直接
+  关闭弹窗；异步写回成功后才关闭，失败信息显示在弹窗内。
+- **写回与确认**：新对话沿用 `newChat*` 草稿；“这些选项在发送第一条消息时生效”的
+  提示不再出现在小弹窗中。已有会话通过 `updateSessionModel` /
+  `updateSessionPermission` 立即写回并更新侧栏会话列表；权限为“完全访问”或
+  “自动审查”时仍弹出二次确认对话框，确认后生效。未新增语言 key，复用已有
+  “Reasoning effort”“默认”等英文键与翻译。
+- **版本**：App 为 `0.6.0-alpha.6`；配套网关保持 `0.6.0-alpha.3`，协议与后端未改。
+  详见 [方案](plan-v0.6.0-alpha.6.md) 与
+  [验证记录](verification-v0.6.0-alpha.6.md)。
