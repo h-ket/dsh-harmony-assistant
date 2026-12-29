@@ -220,6 +220,10 @@ struct Index {
   @State settingsModelDraftId: string = ''
   @State settingsModelDraftName: string = ''
   @State settingsModelDraftEffort: string = ''
+  @State settingsModelPopupVisible: boolean = false
+  @State settingsModelPopupPage: string = 'main'
+  @State auxModelPopupVisible: boolean = false
+  @State sidebarDragNonce: number = 0
   @State editingWorkspaceId: string = ''
   @State editingWorkspaceTitleDraft: string = ''
   @State editingWorkspacePaths: string[] = []
@@ -1659,7 +1663,11 @@ struct Index {
     const ok: boolean = await this.runModelAction(JSON.stringify(payload))
     this.modelAuxSaving = false
     if (ok) {
-      this.settingsPage = 'models'
+      if (this.auxModelPopupVisible) {
+        this.auxModelPopupVisible = false
+      } else {
+        this.settingsPage = 'models'
+      }
       this.modelActionMessage = this.t('辅助模型已保存', 'Auxiliary model saved')
     }
   }
@@ -2324,6 +2332,23 @@ struct Index {
     return this.modelSelectionLabel(this.effectiveDefaultModel())
   }
 
+  private defaultModelNameLabel(): string {
+    const selection: ModelSelection = this.effectiveDefaultModel()
+    if (selection.provider.length === 0 || selection.model.length === 0) {
+      return this.t('默认模型', 'Default model')
+    }
+    return this.modelDisplayName(selection.provider, selection.model)
+  }
+
+  private defaultReasoningEffortLabel(): string {
+    const selection: ModelSelection = this.effectiveDefaultModel()
+    const effort: string = selection.reasoningEffort !== undefined ? selection.reasoningEffort : ''
+    if (effort.length === 0) {
+      return this.t('默认', 'Default')
+    }
+    return this.modelEffortName(selection.provider, selection.model, effort)
+  }
+
   private optionEntryLabel(kind: string): string {
     if (kind === 'workspace') {
       return this.newChatWorkspaceLabel()
@@ -2894,7 +2919,11 @@ struct Index {
       }
       this.settingsModelDraftEffort = effort
       this.settingsDefaultsError = ''
-      this.settingsDefaultsPage = 'effort'
+      if (this.settingsModelPopupVisible) {
+        this.settingsModelPopupPage = 'effort'
+      } else {
+        this.settingsDefaultsPage = 'effort'
+      }
       return
     }
     await this.saveDefaultModel(this.makeModelSelection(provider, modelId, ''))
@@ -2925,7 +2954,12 @@ struct Index {
       this.newChatModelProvider = selection.provider
       this.newChatModelId = selection.model
       this.newChatReasoningEffort = effort
-      this.settingsDefaultsPage = 'main'
+      if (this.settingsModelPopupVisible) {
+        this.settingsModelPopupVisible = false
+        this.settingsModelPopupPage = 'main'
+      } else {
+        this.settingsDefaultsPage = 'main'
+      }
     } catch (e) {
       this.settingsDefaultsError = this.t('无法保存默认设置：', 'Could not save defaults: ') +
         (e as Error).message
@@ -3004,8 +3038,26 @@ struct Index {
     this.editingWorkspaceError = ''
   }
 
+  private moveEditingWorkspacePath(from: number, to: number): void {
+    if (this.editingWorkspaceBusy || this.editingWorkspaceIsDefault) {
+      return
+    }
+    const length: number = this.editingWorkspacePaths.length
+    if (from < 0 || from >= length || to < 0 || to >= length || from === to) {
+      return
+    }
+    const next: string[] = this.editingWorkspacePaths.slice()
+    const moved: string[] = next.splice(from, 1)
+    next.splice(to, 0, moved[0])
+    this.editingWorkspacePaths = next
+    this.editingWorkspaceError = ''
+  }
+
   private removeEditingWorkspacePath(index: number): void {
-    if (this.editingWorkspaceBusy || index <= 0 || index >= this.editingWorkspacePaths.length) {
+    if (this.editingWorkspaceBusy || index < 0 || index >= this.editingWorkspacePaths.length) {
+      return
+    }
+    if (this.editingWorkspaceIsDefault && index === 0) {
       return
     }
     const next: string[] = []
@@ -4178,6 +4230,9 @@ struct Index {
     if (name === 'settings') {
       return $r('sys.symbol.gearshape')
     }
+    if (name === 'help') {
+      return $r('sys.symbol.questionmark_circle')
+    }
     if (name === 'user') {
       return $r('sys.symbol.person')
     }
@@ -4262,6 +4317,18 @@ struct Index {
     SymbolGlyph(this.iconRes(name))
       .fontSize(size)
       .fontColor([this.iconColor(role)])
+  }
+
+  private activeSessionPresetLabel(): string {
+    if (this.currentPage !== 'chat' || this.activeSessionId.length === 0) {
+      return ''
+    }
+    const session: SessionInfo | undefined = this.activeSessionInfo()
+    if (session === undefined || session.preset === undefined || session.preset.length === 0) {
+      return ''
+    }
+    const label: string = this.presetDisplayName(session.preset)
+    return label.length > 0 ? label : ''
   }
 
   private displayTitle(): string {
@@ -4418,7 +4485,13 @@ struct Index {
     } else {
       next.push(key)
     }
-    this.collapsedWorkspaceKeys = next
+    try {
+      this.getUIContext().animateTo({ duration: 220, curve: Curve.EaseOut }, () => {
+        this.collapsedWorkspaceKeys = next
+      })
+    } catch (e) {
+      this.collapsedWorkspaceKeys = next
+    }
     this.store.setString('collapsedWorkspaceKeys', JSON.stringify(next))
   }
 
@@ -4661,6 +4734,8 @@ struct Index {
       end++
     }
     if (toIndex < start || toIndex >= end) {
+      this.draggingRowKey = ''
+      this.sidebarDragNonce++
       return
     }
     const beforeIds: string[] = []
@@ -4675,6 +4750,8 @@ struct Index {
     for (let i: number = 0; i < beforeIds.length; i++) {
       const position: number = order.indexOf(beforeIds[i])
       if (position < 0) {
+        this.draggingRowKey = ''
+        this.sidebarDragNonce++
         return
       }
       positions.push(position)
@@ -5785,12 +5862,26 @@ struct Index {
           this.showSidebar = !this.showSidebar
         })
       Column() {
-        Text(this.displayTitle())
-          .fontSize(this.fs(16))
-          .fontWeight(FontWeight.Medium)
-          .fontColor(this.pal().text)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
+        Row() {
+          Text(this.displayTitle())
+            .fontSize(this.fs(16))
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.pal().text)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .flexShrink(1)
+          if (this.activeSessionPresetLabel().length > 0) {
+            Text(this.activeSessionPresetLabel())
+              .fontSize(this.fs(10))
+              .fontColor(this.pal().accent)
+              .backgroundColor(this.pal().accentSoft)
+              .borderRadius(8)
+              .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+              .margin({ left: 8 })
+              .maxLines(1)
+          }
+        }
+        .alignItems(VerticalAlign.Center)
         Text(this.running ? this.t('DSH 正在回答…', 'DSH is answering…') :
           (this.online ? this.t('DSH · 电脑在线', 'DSH · Online') : this.t('电脑离线', 'Computer offline')))
           .fontSize(this.fs(11))
@@ -5971,15 +6062,15 @@ struct Index {
 
   @Builder
   ThreeDots() {
-    Row({ space: 3 }) {
-      Circle({ width: 4, height: 4 })
+    Row({ space: 2 }) {
+      Circle({ width: 3, height: 3 })
         .fill(this.iconColor('selected'))
-      Circle({ width: 4, height: 4 })
+      Circle({ width: 3, height: 3 })
         .fill(this.iconColor('selected'))
-      Circle({ width: 4, height: 4 })
+      Circle({ width: 3, height: 3 })
         .fill(this.iconColor('selected'))
     }
-    .height(32)
+    .height(28)
     .alignItems(VerticalAlign.Center)
     .justifyContent(FlexAlign.Center)
   }
@@ -6202,6 +6293,8 @@ struct Index {
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .layoutWeight(1)
+        .margin({ left: this.editMode ? 2 : 0 })
+        .animation({ duration: 240, curve: Curve.EaseOut })
 
       if (this.isSessionArchived(row.sessionId)) {
         Stack({ alignContent: Alignment.Center }) {
@@ -6394,7 +6487,7 @@ struct Index {
                     this.SidebarSessionRow(row)
                   }
                 }
-              }, (row: SessionListRow): string => this.sessionListKey(row, this.collapsedWorkspaceKeys))
+              }, (row: SessionListRow): string => this.sidebarDragNonce + ':' + this.sessionListKey(row, this.collapsedWorkspaceKeys))
                 .onMove(
                   (from: number, to: number): void => {
                     this.handleManualDrag(from, to)
@@ -6420,7 +6513,7 @@ struct Index {
                     this.SidebarSessionRow(row)
                   }
                 }
-              }, (row: SessionListRow): string => this.sessionListKey(row, this.collapsedWorkspaceKeys))
+              }, (row: SessionListRow): string => this.sidebarDragNonce + ':' + this.sessionListKey(row, this.collapsedWorkspaceKeys))
             }
           }
           .width('100%')
@@ -6520,7 +6613,6 @@ struct Index {
           }
           .alignItems(HorizontalAlign.Start)
           .layoutWeight(1)
-          this.AppIcon('settings', 18, 'secondary')
         }
         .width('100%')
         .padding({ left: 16, right: 16, top: 10, bottom: 12 })
@@ -7354,6 +7446,229 @@ struct Index {
   }
 
   @Builder
+  SettingsModelSummaryRow(page: string, label: string, value: string) {
+    Row() {
+      Column() {
+        Text(label)
+          .fontSize(this.fs(12))
+          .fontColor(this.pal().textMuted)
+          .width('100%')
+        Text(value)
+          .fontSize(this.fs(15))
+          .fontWeight(FontWeight.Medium)
+          .fontColor(this.pal().text)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .width('100%')
+          .margin({ top: 2 })
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
+      this.AppIcon('chevron_right', 16, 'muted')
+    }
+    .width('100%')
+    .padding({ left: 10, right: 8, top: 9, bottom: 9 })
+    .enabled(!this.settingsDefaultsBusy)
+    .onClick(() => {
+      if (!this.settingsDefaultsBusy) {
+        this.settingsModelPopupPage = page
+      }
+    })
+  }
+
+  @Builder
+  SettingsModelPopup() {
+    Column() {
+      if (this.settingsDefaultsError.length > 0) {
+        Text(this.settingsDefaultsError)
+          .fontSize(this.fs(12))
+          .lineHeight(this.fs(18))
+          .fontColor(this.pal().danger)
+          .width('100%')
+          .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+      }
+      if (this.settingsModelPopupPage === 'models') {
+        Scroll() {
+          Column() {
+            ForEach(this.modelGroups(), (group: ModelProviderGroup) => {
+              Text(group.name)
+                .fontSize(this.fs(12))
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.pal().textMuted)
+                .width('100%')
+                .padding({ left: 4, top: 8, bottom: 4 })
+              ForEach(this.modelModels(group), (model: ModelCatalogModel) => {
+                this.ModelChoiceRow(group.id, model, 'defaults')
+              }, (model: ModelCatalogModel): string => group.id + ':' + model.id)
+            }, (group: ModelProviderGroup): string => group.id)
+          }
+          .width('100%')
+          .padding({ left: 6, right: 6, top: 2 })
+        }
+        .width('100%')
+        .constraintSize({ maxHeight: 380 })
+        .align(Alignment.Top)
+        .scrollBar(BarState.Off)
+      } else if (this.settingsModelPopupPage === 'effort') {
+        Scroll() {
+          Column() {
+            Text(this.settingsModelDraftName)
+              .fontSize(this.fs(15))
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.pal().text)
+              .width('100%')
+              .padding({ left: 4, right: 4, top: 4 })
+            Text(this.t('选择这个模型使用的思考强度。', 'Choose the reasoning effort for this model.'))
+              .fontSize(this.fs(12))
+              .lineHeight(this.fs(18))
+              .fontColor(this.pal().textMuted)
+              .width('100%')
+              .padding({ left: 4, right: 4, top: 2, bottom: 6 })
+            this.OptionsChoiceRow('effort', '', this.t('默认', 'Default'),
+              this.t('使用模型的默认思考强度', "Use the model's default reasoning effort"),
+              this.modelEffortSelected('', 'defaults'), true, 'defaults')
+            ForEach(this.settingsModelDraftEfforts(), (effort: ModelReasoningEffort) => {
+              this.OptionsChoiceRow('effort', effort.id, effort.name,
+                effort.description !== undefined ? effort.description : '',
+                this.modelEffortSelected(effort.id, 'defaults'), true, 'defaults')
+            }, (effort: ModelReasoningEffort): string => effort.id)
+          }
+          .width('100%')
+          .padding({ left: 6, right: 6, top: 2 })
+        }
+        .width('100%')
+        .constraintSize({ maxHeight: 380 })
+        .align(Alignment.Top)
+        .scrollBar(BarState.Off)
+      } else {
+        Column() {
+          this.SettingsModelSummaryRow('models', this.t('模型', 'Model'), this.defaultModelNameLabel())
+          this.SettingsModelSummaryRow('effort', this.t('推理等级', 'Reasoning effort'),
+            this.defaultReasoningEffortLabel())
+        }
+        .width('100%')
+        .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+      }
+    }
+    .width('100%')
+    .padding({ top: 6, bottom: 6 })
+    .backgroundColor(this.pal().card)
+    .borderRadius(16)
+    .shadow({ radius: 28, color: this.pal().floatingShadow, offsetY: 10 })
+  }
+
+  @Builder
+  DefaultModelSettingRow() {
+    Row() {
+      this.AppIcon('think', 20, 'primary')
+      Text(this.t('默认模型', 'Default model'))
+        .fontSize(this.fs(16))
+        .fontColor(this.pal().text)
+        .margin({ left: 9 })
+      Blank()
+      Text(this.defaultModelLabel())
+        .fontSize(this.fs(13))
+        .fontColor(this.pal().textSecondary)
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .constraintSize({ maxWidth: '55%' })
+        .textAlign(TextAlign.End)
+      Stack({ alignContent: Alignment.Center }) {
+        this.AppIcon('chevron_right', 15, 'muted')
+      }
+      .margin({ left: 7 })
+    }
+    .width('100%')
+    .padding({ left: 16, right: 12, top: 14, bottom: 14 })
+    .onClick(() => {
+      this.settingsDefaultsError = ''
+      this.settingsModelPopupPage = 'main'
+      this.settingsModelPopupVisible = !this.settingsModelPopupVisible
+    })
+    .bindPopup(this.settingsModelPopupVisible, {
+      builder: this.SettingsModelPopup,
+      placement: Placement.BottomRight,
+      enableArrow: false,
+      autoCancel: true,
+      popupColor: this.pal().card,
+      radius: 16,
+      width: 300,
+      backgroundBlurStyle: BlurStyle.NONE,
+      transition: this.rowMenuTransition(),
+      onStateChange: (event: PopupStateChangeParam) => {
+        this.settingsModelPopupVisible = event.isVisible
+      }
+    })
+  }
+
+  @Builder
+  AuxModelPopup() {
+    Column() {
+      Scroll() {
+        Column() {
+          Row() {
+            Text(this.t('自动选择', 'Automatic'))
+              .fontSize(this.fs(14))
+              .fontColor(this.pal().text)
+              .layoutWeight(1)
+            if (typeof this.modelAuxiliary.value === 'string' || this.modelAuxiliary.value === undefined) {
+              this.AppIcon('check', 16, 'accent')
+            }
+          }
+          .width('100%')
+          .padding({ left: 14, right: 14, top: 11, bottom: 11 })
+          .backgroundColor((typeof this.modelAuxiliary.value === 'string' ||
+            this.modelAuxiliary.value === undefined) ? this.pal().accentSoft : '#00000000')
+          .onClick(() => {
+            this.saveAuxiliary('automatic')
+          })
+          ForEach(this.modelCatalog.groups !== undefined ? this.modelCatalog.groups as ModelProviderGroup[] : [],
+            (group: ModelProviderGroup) => {
+              Text(group.name)
+                .fontSize(this.fs(12))
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.pal().textMuted)
+                .width('100%')
+                .padding({ left: 14, top: 8, bottom: 4 })
+              ForEach(group.models !== undefined ? group.models as ModelCatalogModel[] : [],
+                (model: ModelCatalogModel) => {
+                  Row() {
+                    Text(model.name)
+                      .fontSize(this.fs(14))
+                      .fontColor(this.pal().text)
+                      .layoutWeight(1)
+                      .maxLines(1)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                    if (this.auxSelectionIs(group.id, model.id)) {
+                      this.AppIcon('check', 16, 'accent')
+                    }
+                  }
+                  .width('100%')
+                  .padding({ left: 14, right: 14, top: 11, bottom: 11 })
+                  .backgroundColor(this.auxSelectionIs(group.id, model.id)
+                    ? this.pal().accentSoft : '#00000000')
+                  .onClick(() => {
+                    this.saveAuxiliary({ provider: group.id, model: model.id })
+                  })
+                }, (model: ModelCatalogModel): string => group.id + ':' + model.id)
+            }, (group: ModelProviderGroup): string => group.id)
+        }
+        .width('100%')
+        .padding({ top: 2, bottom: 2 })
+      }
+      .width('100%')
+      .constraintSize({ maxHeight: 420 })
+      .align(Alignment.Top)
+      .scrollBar(BarState.Off)
+    }
+    .width('100%')
+    .padding({ top: 6, bottom: 6 })
+    .backgroundColor(this.pal().card)
+    .borderRadius(16)
+    .shadow({ radius: 28, color: this.pal().floatingShadow, offsetY: 10 })
+  }
+
+  @Builder
   ChatOptionWorkspaceList() {
     Scroll() {
       Column() {
@@ -7831,7 +8146,7 @@ struct Index {
         (this.online ? this.t('在线', 'Online') : this.t('离线', 'Offline'))
     }
     if (kind === 'version') {
-    return '0.6.0-alpha.7'
+    return '0.6.0-alpha.8'
     }
     if (kind === 'models') {
       if (!this.modelsLoaded) {
@@ -8127,7 +8442,7 @@ struct Index {
           this.SettingRow('folder', '默认工作区', 'Default workspace', 'defaultWorkspace', false, false)
           this.SettingRow('workspace', '默认预设模式', 'Default preset mode', 'defaultPreset', false, false)
           this.SettingRow('lock', '默认权限', 'Default permission', 'defaultPermission', false, false)
-          this.SettingRow('think', '默认模型', 'Default model', 'defaultModel', true, false)
+          this.DefaultModelSettingRow()
         }
         .width('100%')
         .backgroundColor(this.pal().card)
@@ -8355,7 +8670,21 @@ struct Index {
               .width('100%')
               .padding({ left: 16, right: 12, top: 13, bottom: 13 })
               .onClick(() => {
-                this.settingsPage = 'modelsAux'
+                this.auxModelPopupVisible = !this.auxModelPopupVisible
+              })
+              .bindPopup(this.auxModelPopupVisible, {
+                builder: this.AuxModelPopup,
+                placement: Placement.BottomRight,
+                enableArrow: false,
+                autoCancel: true,
+                popupColor: this.pal().card,
+                radius: 16,
+                width: 340,
+                backgroundBlurStyle: BlurStyle.NONE,
+                transition: this.rowMenuTransition(),
+                onStateChange: (event: PopupStateChangeParam) => {
+                  this.auxModelPopupVisible = event.isVisible
+                }
               })
             }
             .width('100%')
@@ -9700,7 +10029,7 @@ struct Index {
               .width('100%')
               .padding({ left: 14, top: 22, bottom: 8 })
             Column() {
-              this.SettingRow('info', '帮助与引导', 'Help & guide', 'help', false, false)
+              this.SettingRow('help', '帮助与引导', 'Help & guide', 'help', false, false)
               this.SettingRow('info', '版本', 'Version', 'version', true, false)
             }
             .width('100%')
@@ -10448,16 +10777,16 @@ struct Index {
         }
         .width('100%')
         .margin({ top: 14, bottom: 6 })
-        Scroll() {
-          Column() {
+        Column() {
+          List() {
             ForEach(this.editingWorkspacePaths, (pathValue: string, index: number) => {
-              Column() {
+              ListItem() {
                 Row() {
                   this.AppIcon('folder', 18, 'primary')
                   Text(pathValue)
                     .fontSize(this.fs(13))
                     .fontColor(this.pal().text)
-                    .maxLines(2)
+                    .maxLines(1)
                     .textOverflow({ overflow: TextOverflow.Ellipsis })
                     .layoutWeight(1)
                     .margin({ left: 8 })
@@ -10470,87 +10799,55 @@ struct Index {
                       .padding({ left: 6, right: 6, top: 2, bottom: 2 })
                       .margin({ left: 6 })
                   }
+                  if (!(this.editingWorkspaceIsDefault && index === 0)) {
+                    Stack({ alignContent: Alignment.Center }) {
+                      this.AppIcon('close', 14, 'muted')
+                    }
+                    .width(30)
+                    .height(30)
+                    .margin({ left: 4 })
+                    .accessibilityText(this.t('移除', 'Remove'))
+                    .onClick(() => {
+                      this.removeEditingWorkspacePath(index)
+                    })
+                  }
                 }
                 .width('100%')
+                .height(46)
+                .padding({ left: 12, right: 8 })
                 .alignItems(VerticalAlign.Center)
-                if (index > 0) {
-                  Row() {
-                    if (!this.editingWorkspaceIsDefault) {
-                      Text(this.t('设为主文件夹', 'Set as main'))
-                        .fontSize(this.fs(12))
-                        .fontColor(this.pal().accent)
-                        .padding({ left: 8, right: 8, top: 5, bottom: 5 })
-                        .onClick(() => {
-                          this.promoteEditingWorkspacePath(index)
-                        })
-                    }
-                    Text(this.t('移除', 'Remove'))
-                      .fontSize(this.fs(12))
-                      .fontColor(this.pal().danger)
-                      .padding({ left: 8, right: 8, top: 5, bottom: 5 })
-                      .onClick(() => {
-                        this.removeEditingWorkspacePath(index)
-                      })
-                  }
-                  .width('100%')
-                  .justifyContent(FlexAlign.End)
-                  .margin({ top: 2 })
-                }
+                .border({ width: { bottom: 1 }, color: this.pal().borderSoft })
+              }
+            }, (pathValue: string, index: number): string => pathValue + ':' + index)
+              .onMove((from: number, to: number): void => {
+                this.moveEditingWorkspacePath(from, to)
+              })
+            ListItem() {
+              Row() {
+                this.AppIcon('plus', 16, 'accent')
+                Text(this.t('添加文件夹', 'Add folder'))
+                  .fontSize(this.fs(13))
+                  .fontColor(this.pal().accent)
+                  .margin({ left: 8 })
               }
               .width('100%')
-              .padding({ left: 12, right: 10, top: 10, bottom: 8 })
-              .backgroundColor('#00000000')
-              .border({ width: 1, color: this.pal().borderSoft })
-              .borderRadius(14)
-              .margin({ bottom: 8 })
-            }, (pathValue: string, index: number): string => pathValue + ':' + index)
+              .height(46)
+              .padding({ left: 12, right: 8 })
+              .alignItems(VerticalAlign.Center)
+              .onClick(() => {
+                this.openFolderBrowser('edit', '')
+              })
+            }
           }
           .width('100%')
+          .constraintSize({ maxHeight: 240 })
+          .scrollBar(BarState.Off)
         }
         .width('100%')
-        .constraintSize({ maxHeight: 220 })
-        .scrollBar(BarState.Off)
+        .border({ width: 1, color: this.pal().borderSoft })
+        .borderRadius(14)
+        .clip(true)
         .margin({ top: 2 })
-        Row() {
-          TextInput({
-            text: this.editingWorkspaceNewPath,
-            placeholder: this.t('添加文件夹路径', 'Add a folder path')
-          })
-            .id('workspace-edit-path')
-            .layoutWeight(1)
-            .height(42)
-            .fontSize(this.fs(13))
-            .fontColor(this.pal().text)
-            .placeholderColor(this.pal().textMuted)
-            .backgroundColor('#00000000')
-            .border({ width: 1, color: this.pal().borderSoft })
-            .borderRadius(12)
-            .padding({ left: 10, right: 10 })
-            .onChange((value: string) => {
-              this.editingWorkspaceNewPath = value
-              this.editingWorkspaceError = ''
-            })
-            .onSubmit(() => {
-              this.addEditingWorkspacePath(this.editingWorkspaceNewPath)
-            })
-          Text(this.t('浏览', 'Browse'))
-            .fontSize(this.fs(13))
-            .fontColor(this.pal().accent)
-            .padding({ left: 10, right: 4, top: 9, bottom: 9 })
-            .onClick(() => {
-              this.openFolderBrowser('edit', this.editingWorkspaceNewPath)
-            })
-          Text(this.t('添加', 'Add'))
-            .fontSize(this.fs(13))
-            .fontColor(this.pal().accent)
-            .padding({ left: 8, right: 4, top: 9, bottom: 9 })
-            .onClick(() => {
-              this.addEditingWorkspacePath(this.editingWorkspaceNewPath)
-            })
-        }
-        .width('100%')
-        .margin({ top: 8 })
-        .alignItems(VerticalAlign.Center)
         if (this.editingWorkspaceIsDefault) {
           Text(this.t('默认移动对话工作区的主文件夹固定，不能设为其他文件夹。',
             'The main folder of the default mobile workspace is fixed and cannot be changed.'))

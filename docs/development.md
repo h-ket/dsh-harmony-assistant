@@ -20,7 +20,7 @@
 [v0.2.0-alpha.1](verification-v0.2.0-alpha.1.md) 与
 [v0.1.0](verification-v0.1.0.md)。
 
-当前 App 为 `0.6.0-alpha.7`，配套网关为 `0.6.0-alpha.3`。DSH 0.4 的适配过程与实测记录见
+当前 App 为 `0.6.0-alpha.8`，配套网关为 `0.6.0-alpha.3`。DSH 0.4 的适配过程与实测记录见
 [gateway-dsh-0.4.md](../gateway/docs/gateway-dsh-0.4.md)，v0.5 的图形化目录选择、工作区
 编辑、对话选项和图标验证见 [v0.5.0-alpha.1 验证记录](verification-v0.5.0-alpha.1.md)；
 输入区与默认设置调整见 [v0.5.0-alpha.2 验证记录](verification-v0.5.0-alpha.2.md)；
@@ -40,6 +40,8 @@ alpha.4 把工作区/预设入口移到插画下方并与插画整组居中，�
 [v0.6.0-alpha.6 验证记录](verification-v0.6.0-alpha.6.md)。
 弹窗重复点击、侧栏行样式、拖动边框与编辑工作区弹窗调整见
 [v0.6.0-alpha.7 验证记录](verification-v0.6.0-alpha.7.md)。
+编辑工作区文件夹组、默认/辅助模型弹窗、标题预设与侧栏细节见
+[v0.6.0-alpha.8 验证记录](verification-v0.6.0-alpha.8.md)。
 
 ## 网关开发
 
