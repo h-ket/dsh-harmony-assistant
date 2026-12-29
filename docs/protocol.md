@@ -554,6 +554,41 @@ DSH 安装包，失败时回退到与 DSH 0.4.0-rc.2 一致的镜像集合。只
 不返回 DSH 的包管理器输出、日志路径。缺少 `name` 或 `enabled` 非布尔返回 400
 `plugins/invalid`；调用失败返回 502 `plugins/failed`。
 
+### `GET /v1/speech/catalog`
+
+需设备令牌。读取 DSH `speechController.catalog()`，返回可用识别提供商与当前选择：
+
+```json
+{
+  "ok": true,
+  "providers": [
+    {
+      "id": "sensevoice",
+      "name": "SenseVoice",
+      "location": "host-local",
+      "languages": ["zh"],
+      "preparation": { "phase": "ready", "message": "", "reason": "" }
+    }
+  ],
+  "selection": { "mode": "auto", "providerId": "sensevoice", "language": "zh" },
+  "maxAudioBytes": 4096,
+  "maxDurationSeconds": 30
+}
+```
+
+不返回提供商的下载地址列表或本地资源路径。DSH 未提供语音服务时返回 503 `speech/unavailable`。
+
+### `POST /v1/speech/transcribe`
+
+需设备令牌。请求 `{ "audioBase64": "<canonical WAV>", "providerId"?: "...", "language"?: "zh" }`。
+调用 DSH `speechController.transcribe(request, signal)`，返回最终转写文本，不向会话写入事件：
+
+```json
+{ "ok": true, "transcript": { "text": "你好 world", "audioSeconds": 1.5, "inferenceSeconds": 0.2 } }
+```
+
+缺少音频数据返回 400 `speech/invalid`；识别失败返回 502 `speech/failed`（不回传模型/本地错误细节）。
+
 ## 3. 会话流 `GET /v1/sessions/:id/stream`
 
 响应是长连接 `application/x-ndjson; charset=utf-8`，每行一个 JSON 帧；空行是保活心跳。

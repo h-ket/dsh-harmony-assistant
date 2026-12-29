@@ -20,7 +20,7 @@
 [v0.2.0-alpha.1](verification-v0.2.0-alpha.1.md) 与
 [v0.1.0](verification-v0.1.0.md)。
 
-当前 App 为 `0.7.0-alpha.3`，配套网关为 `0.7.0-alpha.2`。DSH 0.4 的适配过程与实测记录见
+当前 App 为 `0.7.0-alpha.4`，配套网关为 `0.7.0-alpha.4`。DSH 0.4 的适配过程与实测记录见
 [gateway-dsh-0.4.md](../gateway/docs/gateway-dsh-0.4.md)，v0.5 的图形化目录选择、工作区
 编辑、对话选项和图标验证见 [v0.5.0-alpha.1 验证记录](verification-v0.5.0-alpha.1.md)；
 输入区与默认设置调整见 [v0.5.0-alpha.2 验证记录](verification-v0.5.0-alpha.2.md)；
@@ -135,3 +135,5 @@ hdc -t <设备序列号> shell aa start -a EntryAbility -b com.dshharmonyassista
 - 手机连不上时先确认：插件 `host` 是否为 `0.0.0.0`、Windows 防火墙入站、手机与电脑同网段、
   使用的是管理页列出的局域网 IPv4 地址而不是 `127.0.0.1`；
 - 不要将日志中的配对码或设备令牌贴到 issue/聊天记录里。
+
+自动审查状态显示与语音输入网关接口见 [v0.7.0-alpha.4 验证记录](verification-v0.7.0-alpha.4.md)。

@@ -3,7 +3,7 @@
 DSH 的 HarmonyOS 原生助手。电脑上的 DeepSeek Harness 负责模型、工具、工作区和会话，
 手机与平板通过局域网里的窄网关接入，延续 C 端聊天 App 的使用方式。
 
-当前 App 是 **v0.7.0-alpha.3**，配套网关是 **v0.7.0-alpha.2**（DSH `0.4.0-rc.1`）：在 v0.1.0 的局域网配对、共享会话、文字/图片对话、
+当前 App 是 **v0.7.0-alpha.4**，配套网关是 **v0.7.0-alpha.4**（DSH `0.4.0-rc.1`）：在 v0.1.0 的局域网配对、共享会话、文字/图片对话、
 流式回答、新对话与停止生成之上，语言与外观沿用 DSH 的共享偏好；本版把多选升级为
 编辑模式，加入与 DSH 两端同步的会话/工作区管理、文件夹式工作区、按 DSH 样式重做的
 原生 Markdown 渲染，并让工作区真正成为可逐级展开/收起的文件夹。v0.5 增加图形化文件夹
@@ -35,7 +35,8 @@ DSH 的 HarmonyOS 原生助手。电脑上的 DeepSeek Harness 负责模型、�
   v0.7.0-alpha.1 在设置中加入“插件管理”页，按 DSH 的 `official` 字段区分“官方插件”与“社区插件”，
   可查看电脑 DSH 的插件包并启用或停用（安装、移除、更新与配置仍只在桌面 DSH 完成）；
   alpha.2 进一步按 DSH 的 `EXPERIMENTAL_BUNDLES` 区分“实验性插件”组，并按 DSH 的
-  `HIDDEN_BUNDLES` 隐藏内置包；alpha.3 将 App 显示名从 DSH 改为 DSHA。
+  `HIDDEN_BUNDLES` 隐藏内置包；alpha.3 将 App 显示名从 DSH 改为 DSHA；alpha.4 补全自动审查
+  的移动端审批状态与结果提示，并新增语音输入网关接口（录音界面后续接入）。
 
 ## 已经实现
 
@@ -218,7 +219,7 @@ revision 冲突、HMR 上下文写入、工作区父级与归档/置顶元数据
 模型设置快照的密钥脱敏、一次性加密信封、篡改/跨设备/重放拒绝、提供商增删改校验、
 辅助模型与只读拒绝。
 真实 DSH 集成与平板真机验证见
-[v0.7.0-alpha.3 验证记录](docs/verification-v0.7.0-alpha.3.md)，历史记录保留
+[v0.7.0-alpha.4 验证记录](docs/verification-v0.7.0-alpha.4.md)，历史记录保留
 [v0.7.0-alpha.1 验证](docs/verification-v0.7.0-alpha.1.md)、
 [v0.6.0-alpha.9 验证](docs/verification-v0.6.0-alpha.9.md)、
 [v0.6.0-alpha.8 验证](docs/verification-v0.6.0-alpha.8.md)、
@@ -266,7 +267,7 @@ DSH 0.4 的网关适配记录见
 - [v0.6.0-alpha.8 验证记录](docs/verification-v0.6.0-alpha.8.md)
 - [v0.6.0-alpha.9 验证记录](docs/verification-v0.6.0-alpha.9.md)
 - [v0.7.0-alpha.1 验证记录](docs/verification-v0.7.0-alpha.1.md)
-- [v0.7.0-alpha.3 验证记录](docs/verification-v0.7.0-alpha.3.md)
+- [v0.7.0-alpha.4 验证记录](docs/verification-v0.7.0-alpha.4.md)
 - [应用图标](docs/app-icon.md)
 - [对话空态插画](docs/chat-artwork.md)
 - [v0.6.0 深度审查](docs/review-v0.6.0-alpha.1.md)
@@ -292,6 +293,7 @@ DSH 0.4 的网关适配记录见
 - [v0.7.0-alpha.1 方案](docs/plan-v0.7.0-alpha.1.md)
 - [v0.7.0-alpha.2 方案](docs/plan-v0.7.0-alpha.2.md)
 - [v0.7.0-alpha.3 方案](docs/plan-v0.7.0-alpha.3.md)
+- [v0.7.0-alpha.4 方案](docs/plan-v0.7.0-alpha.4.md)
 - [v0.2.0-alpha.2 方案](docs/plan-v0.2.0-alpha.2.md)
 - [v0.2.0-alpha.1 方案](docs/plan-v0.2.0-alpha.1.md)
 

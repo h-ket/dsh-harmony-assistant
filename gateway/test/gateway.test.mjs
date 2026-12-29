@@ -104,6 +104,7 @@ async function setup(options = {}) {
   const calls = {
     prompt: [], cancel: [], create: [], sessionActions: [], workspaceActions: [],
     sessionRenames: [], sessionDeletes: [], selectModel: [], permissionSet: [], pluginActions: [],
+    speechActions: [],
   }
   const modelGroups = [
     {
@@ -341,6 +342,21 @@ async function setup(options = {}) {
   const ctx = {
     sessionController: controller,
     workspaceRegistry: registry,
+    speechController: {
+      async catalog() {
+        return {
+          providers: [{ id: 'sensevoice', name: 'SenseVoice', location: 'host-local', languages: ['zh'],
+            preparation: { phase: 'ready', downloadSources: ['https://secret/source'] } }],
+          selection: { mode: 'auto', providerId: 'sensevoice', language: 'zh' },
+          maxAudioBytes: 4096, maxDurationSeconds: 30,
+        }
+      },
+      async transcribe(request, signal) {
+        calls.speechActions.push({ audioLength: request.audioBase64.length, providerId: request.providerId,
+          language: request.language, aborted: signal.aborted })
+        return { text: '你好 world', audioSeconds: 1.5, inferenceSeconds: 0.2 }
+      },
+    },
     pluginManager: {
       async listBundles() {
         return [
@@ -1896,6 +1912,46 @@ test('gateway lists plugin bundles and toggles one with sanitized fields', async
     })
     assert.equal(invalid.status, 400)
     assert.equal((await invalid.json()).error.code, 'plugins/invalid')
+  } finally {
+    await gateway.stop()
+    await rm(temp, { recursive: true, force: true })
+  }
+})
+
+test('gateway exposes speech catalog and transcribes one recording', async () => {
+  const { gateway, temp, calls } = await setup()
+  try {
+    assert.equal((await fetch(url(gateway, '/v1/speech/catalog'))).status, 401)
+    const pairResponse = await fetch(url(gateway, '/v1/pair'), {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ code: PAIR_CODE, deviceName: 'MatePad 测试', platform: 'HarmonyOS' }),
+    })
+    const paired = await pairResponse.json()
+    const auth = { authorization: `Bearer ${paired.token}`, 'content-type': 'application/json' }
+
+    const catalog = await (await fetch(url(gateway, '/v1/speech/catalog'), { headers: auth })).json()
+    assert.equal(catalog.ok, true)
+    assert.equal(catalog.providers[0].id, 'sensevoice')
+    assert.equal(catalog.providers[0].preparation.phase, 'ready')
+    assert.equal(catalog.providers[0].preparation.downloadSources, undefined)
+    assert.equal(catalog.maxAudioBytes, 4096)
+    assert.equal(catalog.selection.language, 'zh')
+
+    const transcribed = await (await fetch(url(gateway, '/v1/speech/transcribe'), {
+      method: 'POST', headers: auth,
+      body: JSON.stringify({ audioBase64: 'UklGRg==', providerId: 'sensevoice', language: 'zh' }),
+    })).json()
+    assert.equal(transcribed.ok, true)
+    assert.equal(transcribed.transcript.text, '你好 world')
+    assert.equal(transcribed.transcript.audioSeconds, 1.5)
+    assert.deepEqual(calls.speechActions, [{ audioLength: 8, providerId: 'sensevoice', language: 'zh', aborted: false }])
+
+    const invalid = await fetch(url(gateway, '/v1/speech/transcribe'), {
+      method: 'POST', headers: auth, body: JSON.stringify({}),
+    })
+    assert.equal(invalid.status, 400)
+    assert.equal((await invalid.json()).error.code, 'speech/invalid')
   } finally {
     await gateway.stop()
     await rm(temp, { recursive: true, force: true })

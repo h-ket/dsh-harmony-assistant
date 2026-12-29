@@ -442,3 +442,13 @@
 - 应用显示名 `app_name` 与入口标签 `EntryAbility_label` 由 `DSH` 改为 `DSHA`；
   模块说明同步为“DSHA 鸿蒙原生助手”。桌面端 DSH 服务、界面内“DSH · 电脑在线”等状态文案
   保持不变（指向电脑上的 DSH 服务，而非 App 名称）。
+
+## v0.7.0-alpha.4：自动审查状态适配与语音接口起步
+
+- 时间线中的审批请求保留工具名并附带 `reason` 说明；审批结果由原始值（如 `allowed-once`）
+  映射为“已允许 / 已拒绝 / 已取消 / 不可用”，App 端对非中文界面同步翻译。
+  “自动审查”二次确认文案明确说明：通过的工具调用直接运行，未通过的停在电脑端等待确认。
+- 说明：移动端仍不在手机上直接批准工具调用（需要 DSH 主机侧审批应答器，本轮未引入）。
+- 网关新增 `GET /v1/speech/catalog` 与 `POST /v1/speech/transcribe`（封装 DSH
+  `speechController`，接收 canonical WAV base64）；App 客户端新增对应方法与类型，录音与朗读
+  界面将在后续迭代接入。

@@ -436,9 +436,18 @@ struct Index {
       return this.noticeTemplate('Waiting for approval on your computer: {value}').replace('{value}', text.substring(8))
     }
     if (text.startsWith('电脑端已处理审批：')) {
-      return this.noticeTemplate('Approval handled on your computer: {value}').replace('{value}', text.substring(9))
+      return this.noticeTemplate('Approval handled on your computer: {value}').replace('{value}',
+        this.approvalOutcomeText(text.substring(9)))
     }
     return text
+  }
+
+  private approvalOutcomeText(value: string): string {
+    if (value === '已允许') return 'Allowed'
+    if (value === '已拒绝') return 'Rejected'
+    if (value === '已取消') return 'Cancelled'
+    if (value === '不可用') return 'Unavailable'
+    return value
   }
 
   private noticeTemplate(english: string): string {
@@ -2832,8 +2841,8 @@ struct Index {
     AlertDialog.show({
       title: auto ? this.t('启用自动审查？', 'Enable automatic review?') : this.t('启用完全访问？', 'Enable full access?'),
       message: auto
-        ? this.t('DSH 会自动处理部分审批请求。仍建议只在可信任务中启用。',
-          'DSH will automatically handle some approval requests. Enable it only for tasks you trust.')
+        ? this.t('DSH 会自动审查工具调用：通过的直接运行，未通过的会停在电脑端等待你确认。建议只在可信任务中启用。',
+          'DSH reviews tool calls automatically: approved calls run immediately; denied calls wait for your confirmation on your computer. Enable it only for trusted tasks.')
         : this.t('DSH 将可以访问工作区之外的文件，并且不再逐项请求批准。仅在你信任当前任务时启用。',
           'DSH will be able to access files outside the workspace and will not ask for approval each time. Enable it only for tasks you trust.'),
       autoCancel: true,
@@ -3022,8 +3031,8 @@ struct Index {
     AlertDialog.show({
       title: auto ? this.t('启用自动审查？', 'Enable automatic review?') : this.t('启用完全访问？', 'Enable full access?'),
       message: auto
-        ? this.t('DSH 会自动处理部分审批请求。仍建议只在可信任务中启用。',
-          'DSH will automatically handle some approval requests. Enable it only for tasks you trust.')
+        ? this.t('DSH 会自动审查工具调用：通过的直接运行，未通过的会停在电脑端等待你确认。建议只在可信任务中启用。',
+          'DSH reviews tool calls automatically: approved calls run immediately; denied calls wait for your confirmation on your computer. Enable it only for trusted tasks.')
         : this.t('DSH 将可以访问工作区之外的文件，并且不再逐项请求批准。仅在你信任当前任务时启用。',
           'DSH will be able to access files outside the workspace and will not ask for approval each time. Enable it only for tasks you trust.'),
       autoCancel: true,
@@ -8437,7 +8446,7 @@ struct Index {
         (this.online ? this.t('在线', 'Online') : this.t('离线', 'Offline'))
     }
     if (kind === 'version') {
-    return '0.7.0-alpha.3'
+    return '0.7.0-alpha.4'
     }
     if (kind === 'models') {
       if (!this.modelsLoaded) {

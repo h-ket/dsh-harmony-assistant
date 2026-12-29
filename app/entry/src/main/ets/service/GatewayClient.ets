@@ -27,6 +27,9 @@ import {
   SessionModelResponse,
   SessionPermissionResponse,
   SessionRenameResponse,
+  SpeechCatalogResponse,
+  SpeechTranscribeRequest,
+  SpeechTranscribeResponse,
   WorkspaceCreateResponse,
   WorkspaceEditResponse,
   WorkspaceArchiveAllResponse,
@@ -403,5 +406,22 @@ export class GatewayClient {
     const body: PluginBundleUpdateRequest = { name: name, enabled: enabled }
     const text: string = await this.request('/v1/plugins/bundle', http.RequestMethod.POST, JSON.stringify(body))
     return JSON.parse(text) as PluginBundleUpdateResponse
+  }
+
+  async speechCatalog(): Promise<SpeechCatalogResponse> {
+    const text: string = await this.request('/v1/speech/catalog', http.RequestMethod.GET, '')
+    return JSON.parse(text) as SpeechCatalogResponse
+  }
+
+  async transcribeSpeech(audioBase64: string, providerId?: string, language?: string): Promise<SpeechTranscribeResponse> {
+    const body: SpeechTranscribeRequest = { audioBase64: audioBase64 }
+    if (providerId !== undefined && providerId.length > 0) {
+      body.providerId = providerId
+    }
+    if (language !== undefined && language.length > 0) {
+      body.language = language
+    }
+    const text: string = await this.request('/v1/speech/transcribe', http.RequestMethod.POST, JSON.stringify(body))
+    return JSON.parse(text) as SpeechTranscribeResponse
   }
 }

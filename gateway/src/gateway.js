@@ -407,6 +407,9 @@ export class HarmonyGateway {
     if (parts[1] === 'plugins') {
       return this.handlePlugins(req, res, parts, method)
     }
+    if (parts[1] === 'speech') {
+      return this.handleSpeech(req, res, parts, method)
+    }
     if (parts[1] === 'fs' && parts[2] === 'directories' && parts.length === 3 && method === 'GET') {
       const directory = await this.listDirectory(url.searchParams.get('path') || '')
       return this.sendJson(res, 200, { ok: true, ...directory })
@@ -697,6 +700,87 @@ export class HarmonyGateway {
           }
         : null,
     }
+  }
+
+  speechService() {
+    const service = this.service('speechController')
+    if (!service || typeof service.catalog !== 'function' || typeof service.transcribe !== 'function') {
+      throw new HttpError(503, 'speech/unavailable', '当前 DSH 不支持语音输入')
+    }
+    return service
+  }
+
+  publicSpeechCatalog(catalog) {
+    const providers = Array.isArray(catalog?.providers) ? catalog.providers : []
+    const selection = catalog?.selection && typeof catalog.selection === 'object' ? catalog.selection : {}
+    return {
+      providers: providers.map(provider => {
+        const preparation = provider?.preparation && typeof provider.preparation === 'object'
+          ? provider.preparation : {}
+        return {
+          id: typeof provider?.id === 'string' ? provider.id : '',
+          name: typeof provider?.name === 'string' ? provider.name : '',
+          location: provider?.location === 'cloud' ? 'cloud' : 'host-local',
+          languages: Array.isArray(provider?.languages)
+            ? provider.languages.filter(item => typeof item === 'string') : [],
+          preparation: {
+            phase: typeof preparation.phase === 'string' ? preparation.phase : 'unprepared',
+            message: typeof preparation.message === 'string' ? preparation.message : '',
+            reason: typeof preparation.reason === 'string' ? preparation.reason : '',
+          },
+        }
+      }),
+      selection: {
+        mode: selection.mode === 'explicit' ? 'explicit' : 'auto',
+        providerId: typeof selection.providerId === 'string' ? selection.providerId : '',
+        language: typeof selection.language === 'string' ? selection.language : '',
+      },
+      maxAudioBytes: typeof catalog?.maxAudioBytes === 'number' ? catalog.maxAudioBytes : 0,
+      maxDurationSeconds: typeof catalog?.maxDurationSeconds === 'number' ? catalog.maxDurationSeconds : 0,
+    }
+  }
+
+  async handleSpeech(req, res, parts, method) {
+    if (parts.length === 3 && parts[2] === 'catalog' && method === 'GET') {
+      const service = this.speechService()
+      let catalog
+      try {
+        catalog = await service.catalog()
+      } catch (error) {
+        throw new HttpError(502, 'speech/unavailable', '无法读取语音服务')
+      }
+      return this.sendJson(res, 200, { ok: true, ...this.publicSpeechCatalog(catalog) })
+    }
+    if (parts.length === 3 && parts[2] === 'transcribe' && method === 'POST') {
+      const service = this.speechService()
+      const body = await this.readJson(req)
+      const audioBase64 = typeof body.audioBase64 === 'string' ? body.audioBase64 : ''
+      if (audioBase64.length === 0) {
+        throw new HttpError(400, 'speech/invalid', '缺少音频数据')
+      }
+      const request = { audioBase64 }
+      if (typeof body.providerId === 'string' && body.providerId.length > 0) request.providerId = body.providerId
+      if (typeof body.language === 'string' && body.language.length > 0) request.language = body.language
+      const abort = new AbortController()
+      res.on('close', () => {
+        if (!res.writableEnded) abort.abort()
+      })
+      let transcript
+      try {
+        transcript = await service.transcribe(request, abort.signal)
+      } catch (error) {
+        throw new HttpError(502, 'speech/failed', '语音识别失败')
+      }
+      return this.sendJson(res, 200, {
+        ok: true,
+        transcript: {
+          text: typeof transcript?.text === 'string' ? transcript.text : '',
+          audioSeconds: typeof transcript?.audioSeconds === 'number' ? transcript.audioSeconds : 0,
+          inferenceSeconds: typeof transcript?.inferenceSeconds === 'number' ? transcript.inferenceSeconds : 0,
+        },
+      })
+    }
+    throw new HttpError(404, 'gateway/not-found', '接口不存在')
   }
 
   async handlePlugins(req, res, parts, method) {

@@ -722,3 +722,50 @@ export interface PluginBundleUpdateResponse {
   result?: PluginBundleChange
   error?: ApiError
 }
+
+export interface SpeechPreparationInfo {
+  phase?: string
+  message?: string
+  reason?: string
+}
+
+export interface SpeechProviderInfo {
+  id?: string
+  name?: string
+  location?: string
+  languages?: string[]
+  preparation?: SpeechPreparationInfo
+}
+
+export interface SpeechSelectionInfo {
+  mode?: string
+  providerId?: string
+  language?: string
+}
+
+export interface SpeechCatalogResponse {
+  ok?: boolean
+  providers?: SpeechProviderInfo[]
+  selection?: SpeechSelectionInfo
+  maxAudioBytes?: number
+  maxDurationSeconds?: number
+  error?: ApiError
+}
+
+export interface SpeechTranscribeRequest {
+  audioBase64: string
+  providerId?: string
+  language?: string
+}
+
+export interface SpeechTranscriptInfo {
+  text?: string
+  audioSeconds?: number
+  inferenceSeconds?: number
+}
+
+export interface SpeechTranscribeResponse {
+  ok?: boolean
+  transcript?: SpeechTranscriptInfo
+  error?: ApiError
+}

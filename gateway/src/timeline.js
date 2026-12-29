@@ -8,7 +8,7 @@
  */
 
 export const PROTOCOL_VERSION = 1
-export const GATEWAY_VERSION = '0.7.0-alpha.2'
+export const GATEWAY_VERSION = '0.7.0-alpha.4'
 
 const MAX_TOOL_ARGUMENTS = 4000
 const MAX_TOOL_OUTPUT = 4000
@@ -240,12 +240,14 @@ export class Timeline {
       case 'approval/asked': {
         const id = asString(data.id)
         if (!id) break
+        const toolName = asString(data.toolName) || '工具操作'
+        const reason = asString(data.reason).trim()
         const item = {
           id: `approval:${id}`,
           kind: 'notice',
           level: 'warning',
           time: Number(event.time) || 0,
-          text: `等待电脑端确认：${asString(data.toolName) || '工具操作'}`,
+          text: `等待电脑端确认：${toolName}${reason.length > 0 ? ' · ' + reason : ''}`,
           state: 'pending',
         }
         this.upsert(item)
@@ -257,12 +259,17 @@ export class Timeline {
         const id = asString(data.id)
         if (!id) break
         const previous = this.byId.get(`approval:${id}`)
+        const outcome = asString(data.outcome)
+        const outcomeLabel = outcome === 'allowed-once' ? '已允许'
+          : outcome === 'rejected' ? '已拒绝'
+            : outcome === 'cancelled' ? '已取消'
+              : outcome === 'unavailable' ? '不可用' : (outcome || '已决定')
         const item = {
           id: `approval:${id}`,
           kind: 'notice',
           level: 'info',
           time: previous?.time ?? (Number(event.time) || 0),
-          text: `电脑端已处理审批：${asString(data.outcome) || '已决定'}`,
+          text: `电脑端已处理审批：${outcomeLabel}`,
           state: 'decided',
         }
         this.upsert(item)

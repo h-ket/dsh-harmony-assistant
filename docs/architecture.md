@@ -31,6 +31,8 @@ DSH Runtime：模型、工具、技能、MCP、内置/插件会话、审批
   这些 namespace 的真实值和版本；网关不读写 DSH 配置文件，也不透传通用设置接口。
   网关的 HTTP 回调继承插件加载时的 HMR 异步上下文；配置写入前会退出该上下文，避免
   DSH 的配置事务嵌套错误。
+- 语音输入起步：`GET /v1/speech/catalog` 与 `POST /v1/speech/transcribe` 封装 DSH
+  `speechController`，只接受设备令牌；转写不写会话事件，DSH 未提供语音服务时 503。
 - 受限插件管理：`GET /v1/plugins` 仅返回插件包名称、本地化标题/说明、版本、启用状态、
   是否官方/实验性/已安装/可移除及行数，不返回本机路径或安装凭证；实验性由 DSH
   `@deepseek-ai/dsh-official-bundles` 的 `EXPERIMENTAL_BUNDLES` 判定，网关运行时优先读取
