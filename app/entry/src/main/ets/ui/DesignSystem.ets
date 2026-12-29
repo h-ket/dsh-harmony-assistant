@@ -22,6 +22,7 @@ export interface Palette {
   border: string
   borderSoft: string
   shadow: string
+  floatingShadow: string
   scrim: string
   danger: string
   dangerSoft: string
@@ -30,6 +31,7 @@ export interface Palette {
   warning: string
   warningSoft: string
   selectedRowBg: string
+  rowMenuTargetBg: string
   selectedRowText: string
   switchOff: string
   sliderTrack: string
@@ -63,6 +65,7 @@ export const LIGHT_PALETTE: Palette = {
   border: '#E4E7EC',
   borderSoft: '#EEF0F3',
   shadow: '#140F172A',
+  floatingShadow: '#260F172A',
   scrim: '#99000000',
   danger: '#D14343',
   dangerSoft: '#FDECEC',
@@ -71,6 +74,7 @@ export const LIGHT_PALETTE: Palette = {
   warning: '#966100',
   warningSoft: '#FFF5DA',
   selectedRowBg: '#ECF2FE',
+  rowMenuTargetBg: '#ECECEF',
   selectedRowText: '#2B59D9',
   switchOff: '#D8DCE6',
   sliderTrack: '#D9DCE3',
@@ -104,6 +108,7 @@ export const DARK_PALETTE: Palette = {
   border: '#3A3A3C',
   borderSoft: '#2F2F32',
   shadow: '#66000000',
+  floatingShadow: '#80000000',
   scrim: '#A6000000',
   danger: '#FF7B7B',
   dangerSoft: '#3A2224',
@@ -112,6 +117,7 @@ export const DARK_PALETTE: Palette = {
   warning: '#F0B35A',
   warningSoft: '#3A2E1A',
   selectedRowBg: '#262E43',
+  rowMenuTargetBg: '#2A2A2D',
   selectedRowText: '#8EB0FF',
   switchOff: '#42444C',
   sliderTrack: '#6B6F7A',

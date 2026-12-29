@@ -175,6 +175,8 @@ struct Index {
   @State showViewOptions: boolean = false
   @State isWide: boolean = false
   @State showSidebar: boolean = true
+  @State sidebarCanScrollUp: boolean = false
+  @State sidebarCanScrollDown: boolean = false
   @State viewportWidth: number = 0
   @State sidebarWidth: number = SIDEBAR_DEFAULT_WIDTH
   @State resizingPane: boolean = false
@@ -5085,6 +5087,16 @@ struct Index {
     this.rowActionBusy = false
   }
 
+  private isRowMenuTarget(rowKey: string): boolean {
+    return this.rowMenuKey.length > 0 && this.rowMenuKey === rowKey
+  }
+
+  // Fully transparent form of the current sidebar background for edge fades.
+  private sidebarFadeEdge(): string {
+    const bg: string = this.pal().sidebarBg
+    return bg.length === 7 ? '#00' + bg.substring(1) : '#00000000'
+  }
+
   private onRowMenuAction(action: string): void {
     const kind: string = this.rowMenuKind
     const targetId: string = this.rowMenuTargetId
@@ -5780,16 +5792,6 @@ struct Index {
           .maxLines(1)
         Blank()
         Stack({ alignContent: Alignment.Center }) {
-          this.AppIcon('folder_plus', 18, 'secondary')
-        }
-        .width(36)
-        .height(36)
-        .borderRadius(18)
-        .accessibilityText(this.t('添加工作区', 'Add workspace'))
-        .onClick(() => {
-          this.openAddWorkspaceDialog()
-        })
-        Stack({ alignContent: Alignment.Center }) {
           this.AppIcon('search', 20, 'secondary')
         }
         .width(36)
@@ -5806,6 +5808,16 @@ struct Index {
         .borderRadius(18)
         .onClick(() => {
           this.showViewOptions = true
+        })
+        Stack({ alignContent: Alignment.Center }) {
+          this.AppIcon('folder_plus', 18, 'secondary')
+        }
+        .width(36)
+        .height(36)
+        .borderRadius(18)
+        .accessibilityText(this.t('添加工作区', 'Add workspace'))
+        .onClick(() => {
+          this.openAddWorkspaceDialog()
         })
         Stack({ alignContent: Alignment.Center }) {
           this.AppIcon('edit', 19, 'secondary')
@@ -5994,7 +6006,7 @@ struct Index {
     .padding({ top: 4, bottom: 4 })
     .backgroundColor(this.pal().card)
     .borderRadius(18)
-    .shadow({ radius: 24, color: this.pal().shadow, offsetY: 8 })
+    .shadow({ radius: 28, color: this.pal().floatingShadow, offsetY: 10 })
   }
 
   @Builder
@@ -6023,9 +6035,7 @@ struct Index {
         .bindPopup(this.rowMenuKey === row.key, {
           builder: this.RowActionMenu,
           placement: this.rowMenuAbove ? Placement.TopRight : Placement.BottomRight,
-          enableArrow: true,
-          arrowWidth: 12,
-          arrowHeight: 6,
+          enableArrow: false,
           autoCancel: true,
           mask: false,
           popupColor: this.pal().card,
@@ -6047,6 +6057,8 @@ struct Index {
     }
     .width('100%')
     .padding({ left: 10 + row.depth * 18, right: 8, top: 10, bottom: 4 })
+    .borderRadius(14)
+    .backgroundColor(this.isRowMenuTarget(row.key) ? this.pal().rowMenuTargetBg : '#00000000')
     .alignItems(VerticalAlign.Center)
     .accessibilityDescription(row.kind === 'workspace'
       ? this.t('点击展开或收起，长按管理工作区', 'Click to expand or collapse; long press to manage workspace')
@@ -6157,9 +6169,7 @@ struct Index {
       .bindPopup(this.rowMenuKey === row.key, {
         builder: this.RowActionMenu,
         placement: this.rowMenuAbove ? Placement.TopRight : Placement.BottomRight,
-        enableArrow: true,
-        arrowWidth: 12,
-        arrowHeight: 6,
+        enableArrow: false,
         autoCancel: true,
         mask: false,
         popupColor: this.pal().card,
@@ -6180,10 +6190,11 @@ struct Index {
     .padding({ left: 10 + Math.max(0, row.depth - 1) * 18, right: 6, top: 8, bottom: 8 })
     .alignItems(VerticalAlign.Center)
     .borderRadius(14)
-    .backgroundColor(this.editMode ? (this.sessionSelected(row.sessionId) ?
-      this.pal().selectedRowBg : '#00000000') :
-      (this.currentPage === 'chat' && this.activeSessionId === row.sessionId ?
-        this.pal().selectedRowBg : '#00000000'))
+    .backgroundColor(this.isRowMenuTarget(row.key) ? this.pal().rowMenuTargetBg :
+      (this.editMode ? (this.sessionSelected(row.sessionId) ?
+        this.pal().selectedRowBg : '#00000000') :
+        (this.currentPage === 'chat' && this.activeSessionId === row.sessionId ?
+          this.pal().selectedRowBg : '#00000000')))
     .accessibilityDescription(this.sessionRowAccessibilityDescription(row.sessionId))
     .border({
       width: this.draggingRowKey === row.key ? 1 : 0,
@@ -6305,55 +6316,94 @@ struct Index {
       }
 
       if (this.sessionRows(this.collapsedWorkspaceKeys).length > 0) {
-        List() {
-          if (this.dragReorderEnabled()) {
-            ForEach(this.sessionRows(this.collapsedWorkspaceKeys), (row: SessionListRow) => {
-              ListItem() {
-                if (row.kind === 'workspace' || row.kind === 'ungrouped') {
-                  this.SidebarGroupRow(row)
-                } else {
-                  this.SidebarSessionRow(row)
-                }
-              }
-            }, (row: SessionListRow): string => this.sessionListKey(row, this.collapsedWorkspaceKeys))
-              .onMove(
-                (from: number, to: number): void => {
-                  this.handleManualDrag(from, to)
-                },
-                {
-                  onLongPress: (index: number): void => {
-                    this.onRowDragLongPress(index)
-                  },
-                  onDragStart: (index: number): void => {
-                    this.onRowDragStart(index)
-                  },
-                  onDrop: (index: number): void => {
-                    this.onRowDragDrop(index)
+        Stack({ alignContent: Alignment.TopStart }) {
+          List() {
+            if (this.dragReorderEnabled()) {
+              ForEach(this.sessionRows(this.collapsedWorkspaceKeys), (row: SessionListRow) => {
+                ListItem() {
+                  if (row.kind === 'workspace' || row.kind === 'ungrouped') {
+                    this.SidebarGroupRow(row)
+                  } else {
+                    this.SidebarSessionRow(row)
                   }
                 }
-              )
-          } else {
-            ForEach(this.sessionRows(this.collapsedWorkspaceKeys), (row: SessionListRow) => {
-              ListItem() {
-                if (row.kind === 'workspace' || row.kind === 'ungrouped') {
-                  this.SidebarGroupRow(row)
-                } else {
-                  this.SidebarSessionRow(row)
+              }, (row: SessionListRow): string => this.sessionListKey(row, this.collapsedWorkspaceKeys))
+                .onMove(
+                  (from: number, to: number): void => {
+                    this.handleManualDrag(from, to)
+                  },
+                  {
+                    onLongPress: (index: number): void => {
+                      this.onRowDragLongPress(index)
+                    },
+                    onDragStart: (index: number): void => {
+                      this.onRowDragStart(index)
+                    },
+                    onDrop: (index: number): void => {
+                      this.onRowDragDrop(index)
+                    }
+                  }
+                )
+            } else {
+              ForEach(this.sessionRows(this.collapsedWorkspaceKeys), (row: SessionListRow) => {
+                ListItem() {
+                  if (row.kind === 'workspace' || row.kind === 'ungrouped') {
+                    this.SidebarGroupRow(row)
+                  } else {
+                    this.SidebarSessionRow(row)
+                  }
                 }
-              }
-            }, (row: SessionListRow): string => this.sessionListKey(row, this.collapsedWorkspaceKeys))
+              }, (row: SessionListRow): string => this.sessionListKey(row, this.collapsedWorkspaceKeys))
+            }
           }
+          .width('100%')
+          .height('100%')
+          .padding({ left: 8, right: 8 })
+          .scrollBar(BarState.Off)
+          .edgeEffect(EdgeEffect.Spring)
+          .onScrollIndex((first: number, last: number) => {
+            this.sidebarCanScrollUp = first > 0
+            this.sidebarCanScrollDown = last < this.sessionRows(this.collapsedWorkspaceKeys).length - 1
+          })
+          .onAreaChange((oldValue: Area, newValue: Area) => {
+            const top: number = this.areaGlobalTop(newValue)
+            this.sidebarListTop = top
+            this.sidebarListBottom = top + parseFloat(newValue.height.toString())
+          })
+
+          Column() {
+            if (this.sidebarCanScrollUp) {
+              Column()
+                .width('100%')
+                .height(18)
+                .linearGradient({
+                  angle: 180,
+                  colors: [[this.pal().sidebarBg, 0.0], [this.sidebarFadeEdge(), 1.0]]
+                })
+            } else {
+              Blank()
+                .height(18)
+            }
+            if (this.sidebarCanScrollDown) {
+              Column()
+                .width('100%')
+                .height(18)
+                .linearGradient({
+                  angle: 180,
+                  colors: [[this.sidebarFadeEdge(), 0.0], [this.pal().sidebarBg, 1.0]]
+                })
+            } else {
+              Blank()
+                .height(18)
+            }
+          }
+          .width('100%')
+          .height('100%')
+          .justifyContent(FlexAlign.SpaceBetween)
+          .hitTestBehavior(HitTestMode.None)
         }
         .width('100%')
         .layoutWeight(1)
-        .padding({ left: 8, right: 8 })
-        .scrollBar(BarState.Off)
-        .edgeEffect(EdgeEffect.Spring)
-        .onAreaChange((oldValue: Area, newValue: Area) => {
-          const top: number = this.areaGlobalTop(newValue)
-          this.sidebarListTop = top
-          this.sidebarListBottom = top + parseFloat(newValue.height.toString())
-        })
       } else {
         Column() {
           Text(this.emptySessionListLabel())
@@ -6407,7 +6457,6 @@ struct Index {
         }
         .width('100%')
         .padding({ left: 16, right: 16, top: 10, bottom: 12 })
-        .border({ width: { top: 1 }, color: this.pal().borderSoft })
         .onClick(() => {
           this.openSettings()
         })
@@ -7624,7 +7673,7 @@ struct Index {
         (this.online ? this.t('在线', 'Online') : this.t('离线', 'Offline'))
     }
     if (kind === 'version') {
-    return '0.6.0-alpha.3'
+    return '0.6.0-alpha.4'
     }
     if (kind === 'models') {
       if (!this.modelsLoaded) {
@@ -8086,24 +8135,14 @@ struct Index {
           this.ModelSectionTitle('提供商', 'Providers', 8)
           Column() {
             ForEach(this.modelProviders, (row: ModelSettingProvider, index: number) => {
-              this.ModelProviderRow(row, index === this.modelProviders.length - 1)
+              this.ModelProviderRow(row,
+                index === this.modelProviders.length - 1 && !this.canAddModelProvider())
             }, (row: ModelSettingProvider): string => (row.provider !== undefined ? row.provider : '') +
               ':' + (row.revision !== undefined ? row.revision : 0) +
               ':' + (row.displayName !== undefined ? row.displayName : ''))
-          }
-          .width('100%')
-          .backgroundColor(this.pal().card)
-          .borderRadius(20)
-
-          if (this.modelProviders.length === 0 && !this.modelsLoading) {
-            this.ModelHint('当前 DSH 还没有配置任何模型提供商。',
-              'No model provider is configured in DSH yet.', 'muted')
-          }
-          if (this.modelAvailableProviders.length > 0 && this.modelsWritable && this.modelSecurityError.length === 0) {
-            this.ModelSectionTitle('添加', 'Add', 22)
-            Column() {
+            if (this.canAddModelProvider()) {
               Row() {
-                this.AppIcon('plus_circle', 18, 'accent')
+                this.AppIcon('plus', 18, 'accent')
                 Text(this.t('添加模型提供商', 'Add a model provider'))
                   .fontSize(this.fs(15))
                   .fontColor(this.pal().accent)
@@ -8116,9 +8155,14 @@ struct Index {
                 this.openAddProvider()
               })
             }
-            .width('100%')
-            .backgroundColor(this.pal().card)
-            .borderRadius(20)
+          }
+          .width('100%')
+          .backgroundColor(this.pal().card)
+          .borderRadius(20)
+
+          if (this.modelProviders.length === 0 && !this.modelsLoading) {
+            this.ModelHint('当前 DSH 还没有配置任何模型提供商。',
+              'No model provider is configured in DSH yet.', 'muted')
           }
 
           if (this.modelAuxiliary.available === true) {
@@ -8173,7 +8217,7 @@ struct Index {
   @Builder
   ModelProviderRow(row: ModelSettingProvider, last: boolean) {
     Row() {
-      this.AppIcon(row.adapter === 'account' ? 'person' : 'think', 18, 'primary')
+      this.AppIcon(row.adapter === 'account' ? 'user' : 'think', 18, 'primary')
       Column() {
         Text(row.displayName !== undefined && row.displayName.length > 0
           ? row.displayName : (row.provider !== undefined ? row.provider : ''))
@@ -8193,9 +8237,7 @@ struct Index {
       .alignItems(HorizontalAlign.Start)
       .layoutWeight(1)
       .margin({ left: 9 })
-      if (row.editable === true) {
-        this.AppIcon('chevron_right', 15, 'muted')
-      }
+      this.AppIcon('chevron_right', 15, 'muted')
     }
     .width('100%')
     .padding({ left: 16, right: 12, top: 13, bottom: 13 })
@@ -8224,6 +8266,11 @@ struct Index {
       bits.push(this.t('配置有错误', 'Configuration error'))
     }
     return bits.join(' · ')
+  }
+
+  private canAddModelProvider(): boolean {
+    return this.modelAvailableProviders.length > 0 && this.modelsWritable &&
+      this.modelSecurityError.length === 0
   }
 
   @Builder
@@ -9440,7 +9487,7 @@ struct Index {
               .width('100%')
               .padding({ left: 14, top: 22, bottom: 8 })
             Column() {
-              this.SettingRow('think', '模型与提供商', 'Models & providers', 'models', true, false)
+            this.SettingRow('think', '模型', 'Models', 'models', true, false)
             }
             .width('100%')
             .backgroundColor(this.pal().card)
