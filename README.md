@@ -1,4 +1,4 @@
-﻿# dsh-harmony-assistant
+# dsh-harmony-assistant
 
 DSH 的 HarmonyOS 原生助手。电脑上的 DeepSeek Harness 负责模型、工具、工作区和会话，
 手机与平板通过局域网里的窄网关接入，延续 C 端聊天 App 的使用方式。

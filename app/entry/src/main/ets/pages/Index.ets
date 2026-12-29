@@ -1,4 +1,4 @@
-﻿import { bundleManager, common } from '@kit.AbilityKit'
+import { bundleManager, common } from '@kit.AbilityKit'
 import { pasteboard } from '@kit.BasicServicesKit'
 import { promptAction, window } from '@kit.ArkUI'
 import { photoAccessHelper } from '@kit.MediaLibraryKit'

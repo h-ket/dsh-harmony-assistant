@@ -1,4 +1,4 @@
-﻿# DSH Harmony Assistant 网关
+# DSH Harmony Assistant 网关
 
 这是一个运行在电脑 DSH 进程内的 Host 插件，为鸿蒙手机和平板上的
 `dsh-harmony-assistant` App 提供局域网窄接口。

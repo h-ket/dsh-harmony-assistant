@@ -1,4 +1,4 @@
-﻿/**
+/**
  * DSH session events -> mobile timeline.
  *
  * The mobile protocol deliberately exposes a small, stable vocabulary instead
