@@ -589,6 +589,41 @@ DSH 安装包，失败时回退到与 DSH 0.4.0-rc.2 一致的镜像集合。只
 
 缺少音频数据返回 400 `speech/invalid`；识别失败返回 502 `speech/failed`（不回传模型/本地错误细节）。
 
+### `GET /v1/approvals`
+
+需设备令牌。列出网关当前持有的待审批请求（按创建时间排序）：
+
+```json
+{
+  "ok": true,
+  "approvals": [
+    {
+      "id": "5f1f6c1e-2b8a-4c2f-9d1a-2c9d2f3a4b5c",
+      "sessionId": "session-...",
+      "toolName": "pwsh",
+      "callId": "call-...",
+      "reason": "escalate sandbox ...",
+      "createdAt": 1798568132017
+    }
+  ]
+}
+```
+
+网关在启动时注册 DSH `approval/request` 应答器，同时把请求交给后续应答器（电脑端）。
+手机与电脑任一方先给出决定即生效；等待期间请求被取消时按 `cancelled` 收尾，网关停止时
+所有挂起项也按 `cancelled` 收尾。
+
+### `POST /v1/approvals/:id`
+
+需设备令牌。请求 `{ "outcome": "allowed-once" | "rejected" }`，把决定回传给 DSH：
+
+```json
+{ "ok": true, "id": "5f1f6c1e-2b8a-4c2f-9d1a-2c9d2f3a4b5c", "outcome": "allowed-once" }
+```
+
+`outcome` 不是这两个值返回 400 `approvals/invalid`；请求不存在或已被处理返回
+404 `approvals/not-found`。网关不缓存已处理记录，也不会自动批准。
+
 ## 3. 会话流 `GET /v1/sessions/:id/stream`
 
 响应是长连接 `application/x-ndjson; charset=utf-8`，每行一个 JSON 帧；空行是保活心跳。
@@ -681,6 +716,8 @@ DSH 安装包，失败时回退到与 DSH 0.4.0-rc.2 一致的镜像集合。只
 | 400 | `preferences/bad-*` / `preferences/one-field` / `preferences/unknown-field` | 偏好请求不合法 |
 | 409 | `preferences/conflict` | DSH 偏好 revision 已变化，响应 `settings` 带最新值 |
 | 503 | `preferences/unavailable` | 当前 DSH 未提供对应共享设置 |
+| 400 | `approvals/invalid` | 审批结果不是 `allowed-once` 或 `rejected` |
+| 404 | `approvals/not-found` | 待审批请求不存在或已处理 |
 | 500 | `gateway/internal` 等 | 未分类内部错误 |
 
 ## 5. 兼容性承诺

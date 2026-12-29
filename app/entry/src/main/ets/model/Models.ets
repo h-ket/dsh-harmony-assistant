@@ -769,3 +769,29 @@ export interface SpeechTranscribeResponse {
   transcript?: SpeechTranscriptInfo
   error?: ApiError
 }
+
+export interface ApprovalRequestInfo {
+  id?: string
+  sessionId?: string
+  toolName?: string
+  callId?: string
+  reason?: string
+  createdAt?: number
+}
+
+export interface ApprovalsResponse {
+  ok?: boolean
+  approvals?: ApprovalRequestInfo[]
+  error?: ApiError
+}
+
+export interface ApprovalDecisionRequest {
+  outcome: string
+}
+
+export interface ApprovalDecisionResponse {
+  ok?: boolean
+  id?: string
+  outcome?: string
+  error?: ApiError
+}

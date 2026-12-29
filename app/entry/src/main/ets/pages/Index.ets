@@ -10,6 +10,7 @@ import {
   BootstrapResponse,
   ChatViewItem,
   AgentPresetOption,
+  ApprovalRequestInfo,
   ConversationOptionsResponse,
   DeviceInfo,
   DirectoryEntry,
@@ -230,6 +231,9 @@ struct Index {
   @State pluginsLoaded: boolean = false
   @State pluginsError: string = ''
   @State pluginToggleBusy: string = ''
+  @State pendingApprovals: ApprovalRequestInfo[] = []
+  @State approvalBusy: boolean = false
+  @State approvalError: string = ''
   @State settingsChoicePopupVisible: boolean = false
   @State settingsChoicePopupKind: string = ''
   @State sidebarDragNonce: number = 0
@@ -366,6 +370,8 @@ struct Index {
   private modelPinFingerprint: string = ''
   private modelPinPublicKey: string = ''
   private modelPinLoaded: boolean = false
+  private approvalPollTimer: number = -1
+  private approvalPolling: boolean = false
 
   aboutToAppear(): void {
     this.refreshSystemPreferences()
@@ -376,11 +382,14 @@ struct Index {
     this.refreshSystemPreferences()
     if (this.client !== null && this.hasToken && !this.booting) {
       this.refreshPreferences()
+      this.startApprovalPolling()
+      this.pollApprovals()
     }
   }
 
   aboutToDisappear(): void {
     this.stopStream()
+    this.stopApprovalPolling()
     this.clearLongPressTimerOnly()
     if (this.longPressClearTimer >= 0) {
       clearTimeout(this.longPressClearTimer)
@@ -432,12 +441,12 @@ struct Index {
     if (text.startsWith('本轮已结束（') && text.endsWith('）')) {
       return this.noticeTemplate('Run ended ({value})').replace('{value}', text.substring(6, text.length - 1))
     }
-    if (text.startsWith('等待电脑端确认：')) {
-      return this.noticeTemplate('Waiting for approval on your computer: {value}').replace('{value}', text.substring(8))
+    if (text.startsWith('等待确认：')) {
+      return this.noticeTemplate('Waiting for approval: {value}').replace('{value}', text.substring(5))
     }
-    if (text.startsWith('电脑端已处理审批：')) {
-      return this.noticeTemplate('Approval handled on your computer: {value}').replace('{value}',
-        this.approvalOutcomeText(text.substring(9)))
+    if (text.startsWith('审批已处理：')) {
+      return this.noticeTemplate('Approval handled: {value}').replace('{value}',
+        this.approvalOutcomeText(text.substring(6)))
     }
     return text
   }
@@ -932,6 +941,83 @@ struct Index {
       this.pluginToggleBusy = ''
     }
     await this.loadPlugins()
+  }
+
+  private startApprovalPolling(): void {
+    if (this.approvalPollTimer >= 0) {
+      return
+    }
+    this.approvalPollTimer = setInterval(() => {
+      this.pollApprovals()
+    }, 1500)
+  }
+
+  private stopApprovalPolling(): void {
+    if (this.approvalPollTimer >= 0) {
+      clearInterval(this.approvalPollTimer)
+      this.approvalPollTimer = -1
+    }
+  }
+
+  private async pollApprovals(): Promise<void> {
+    if (this.approvalPolling || this.client === null || !this.hasToken) {
+      return
+    }
+    this.approvalPolling = true
+    try {
+      const response = await this.client.listApprovals()
+      this.pendingApprovals = response.approvals !== undefined ? response.approvals : []
+    } catch (e) {
+      // Keep the last known requests; a transient network error must not drop
+      // a pending approval from this device.
+    } finally {
+      this.approvalPolling = false
+    }
+  }
+
+  private async decideApproval(outcome: string): Promise<void> {
+    if (this.approvalBusy || this.client === null || this.pendingApprovals.length === 0) {
+      return
+    }
+    const approval: ApprovalRequestInfo = this.pendingApprovals[0]
+    const id: string = approval.id !== undefined ? approval.id : ''
+    if (id.length === 0) {
+      return
+    }
+    this.approvalBusy = true
+    this.approvalError = ''
+    try {
+      await this.client.decideApproval(id, outcome)
+      const remaining: ApprovalRequestInfo[] = []
+      for (let i: number = 0; i < this.pendingApprovals.length; i++) {
+        if (this.pendingApprovals[i].id !== id) {
+          remaining.push(this.pendingApprovals[i])
+        }
+      }
+      this.pendingApprovals = remaining
+      await this.pollApprovals()
+    } catch (e) {
+      this.approvalError = this.t('无法提交审批结果：', 'Could not submit approval: ') +
+        this.gatewayErrorMessage(e as Error)
+    } finally {
+      this.approvalBusy = false
+    }
+  }
+
+  private currentApprovalTool(): string {
+    if (this.pendingApprovals.length === 0) {
+      return ''
+    }
+    const toolName: string | undefined = this.pendingApprovals[0].toolName
+    return toolName !== undefined && toolName.length > 0 ? toolName : this.t('工具调用', 'Tool call')
+  }
+
+  private currentApprovalReason(): string {
+    if (this.pendingApprovals.length === 0) {
+      return ''
+    }
+    const reason: string | undefined = this.pendingApprovals[0].reason
+    return reason !== undefined ? reason : ''
   }
 
   private async openModelsPage(): Promise<void> {
@@ -1965,6 +2051,7 @@ struct Index {
       if (savedUrl.length > 0 && savedToken.length > 0) {
         this.client = new GatewayClient(savedUrl, savedToken)
         this.hasToken = true
+        this.startApprovalPolling()
         await this.refreshBootstrap(true)
         await this.refreshPreferences()
       }
@@ -2050,6 +2137,7 @@ struct Index {
       await this.store.setString('token', token)
       await this.store.setString('deviceName', this.deviceName)
       this.hasToken = true
+      this.startApprovalPolling()
       this.pairCode = ''
       await this.refreshBootstrap(true)
       await this.refreshPreferences()
@@ -2072,6 +2160,10 @@ struct Index {
       }
     }
     this.stopStream()
+    this.stopApprovalPolling()
+    this.pendingApprovals = []
+    this.approvalError = ''
+    this.approvalBusy = false
     this.hasToken = false
     this.online = false
     this.client = null
@@ -5820,6 +5912,9 @@ struct Index {
       if (this.showFolderBrowser) {
         this.FolderBrowserDialog()
       }
+      if (this.pendingApprovals.length > 0) {
+        this.ApprovalDialog()
+      }
     }
     .width('100%')
     .height('100%')
@@ -8446,7 +8541,7 @@ struct Index {
         (this.online ? this.t('在线', 'Online') : this.t('离线', 'Offline'))
     }
     if (kind === 'version') {
-    return '0.7.0-alpha.4'
+    return '0.7.0-alpha.5'
     }
     if (kind === 'models') {
       if (!this.modelsLoaded) {
@@ -8600,6 +8695,102 @@ struct Index {
     .onClick(() => {
       this.selectAppearance(mode)
     })
+  }
+
+  @Builder
+  ApprovalDialog() {
+    Stack({ alignContent: Alignment.Center }) {
+      Column()
+        .width('100%')
+        .height('100%')
+        .backgroundColor(this.pal().scrim)
+      Column() {
+        Text(this.t('等待你的审批', 'Approval needed'))
+          .fontSize(this.fs(18))
+          .fontWeight(FontWeight.Medium)
+          .fontColor(this.pal().text)
+          .width('100%')
+        Text(this.t('电脑上的 DSH 请求运行以下工具调用：', 'DSH on your computer asks to run this tool call:'))
+          .fontSize(this.fs(12))
+          .lineHeight(this.fs(18))
+          .fontColor(this.pal().textMuted)
+          .width('100%')
+          .margin({ top: 10 })
+        Text(this.currentApprovalTool())
+          .fontSize(this.fs(16))
+          .fontWeight(FontWeight.Medium)
+          .fontColor(this.pal().text)
+          .width('100%')
+          .margin({ top: 4 })
+        if (this.currentApprovalReason().length > 0) {
+          Text(this.currentApprovalReason())
+            .fontSize(this.fs(12))
+            .lineHeight(this.fs(18))
+            .fontColor(this.pal().textSecondary)
+            .width('100%')
+            .maxLines(6)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .padding({ left: 10, right: 10, top: 8, bottom: 8 })
+            .backgroundColor(this.pal().surfaceSoft)
+            .borderRadius(10)
+            .margin({ top: 10 })
+        }
+        Text(this.t('“允许一次”仅对本次调用生效；“拒绝”后不会执行。也可以在电脑端处理。',
+          'Allow once applies to this call only; Reject prevents it. You can also decide on your computer.'))
+          .fontSize(this.fs(12))
+          .lineHeight(this.fs(18))
+          .fontColor(this.pal().textMuted)
+          .width('100%')
+          .margin({ top: 12 })
+        if (this.approvalError.length > 0) {
+          Text(this.approvalError)
+            .fontSize(this.fs(12))
+            .lineHeight(this.fs(18))
+            .fontColor(this.pal().danger)
+            .width('100%')
+            .margin({ top: 8 })
+        }
+        Row({ space: 10 }) {
+          Stack({ alignContent: Alignment.Center }) {
+            Text(this.t('拒绝', 'Reject'))
+              .fontSize(this.fs(14))
+              .fontColor(this.pal().textSecondary)
+          }
+          .layoutWeight(1)
+          .height(44)
+          .borderRadius(22)
+          .backgroundColor(this.pal().surfaceSoft)
+          .enabled(!this.approvalBusy)
+          .onClick(() => {
+            this.decideApproval('rejected')
+          })
+          Stack({ alignContent: Alignment.Center }) {
+            Text(this.approvalBusy ? this.t('提交中…', 'Submitting…') : this.t('允许一次', 'Allow once'))
+              .fontSize(this.fs(14))
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.pal().onAccent)
+          }
+          .layoutWeight(1)
+          .height(44)
+          .borderRadius(22)
+          .backgroundColor(this.approvalBusy ? this.pal().textMuted : this.pal().accent)
+          .enabled(!this.approvalBusy)
+          .onClick(() => {
+            this.decideApproval('allowed-once')
+          })
+        }
+        .width('100%')
+        .margin({ top: 16 })
+      }
+      .width('90%')
+      .constraintSize({ maxWidth: 480 })
+      .padding({ left: 20, right: 20, top: 20, bottom: 20 })
+      .backgroundColor(this.pal().card)
+      .borderRadius(24)
+      .shadow({ radius: 30, color: this.pal().shadow, offsetY: 10 })
+    }
+    .width('100%')
+    .height('100%')
   }
 
   @Builder

@@ -8,7 +8,7 @@
  */
 
 export const PROTOCOL_VERSION = 1
-export const GATEWAY_VERSION = '0.7.0-alpha.4'
+export const GATEWAY_VERSION = '0.7.0-alpha.5'
 
 const MAX_TOOL_ARGUMENTS = 4000
 const MAX_TOOL_OUTPUT = 4000
@@ -247,7 +247,7 @@ export class Timeline {
           kind: 'notice',
           level: 'warning',
           time: Number(event.time) || 0,
-          text: `等待电脑端确认：${toolName}${reason.length > 0 ? ' · ' + reason : ''}`,
+          text: `等待确认：${toolName}${reason.length > 0 ? ' · ' + reason : ''}`,
           state: 'pending',
         }
         this.upsert(item)
@@ -269,7 +269,7 @@ export class Timeline {
           kind: 'notice',
           level: 'info',
           time: previous?.time ?? (Number(event.time) || 0),
-          text: `电脑端已处理审批：${outcomeLabel}`,
+          text: `审批已处理：${outcomeLabel}`,
           state: 'decided',
         }
         this.upsert(item)

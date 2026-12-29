@@ -3,7 +3,7 @@
 DSH 的 HarmonyOS 原生助手。电脑上的 DeepSeek Harness 负责模型、工具、工作区和会话，
 手机与平板通过局域网里的窄网关接入，延续 C 端聊天 App 的使用方式。
 
-当前 App 是 **v0.7.0-alpha.4**，配套网关是 **v0.7.0-alpha.4**（DSH `0.4.0-rc.1`）：在 v0.1.0 的局域网配对、共享会话、文字/图片对话、
+当前 App 是 **v0.7.0-alpha.5**，配套网关是 **v0.7.0-alpha.5**（DSH `0.4.0-rc.1`）：在 v0.1.0 的局域网配对、共享会话、文字/图片对话、
 流式回答、新对话与停止生成之上，语言与外观沿用 DSH 的共享偏好；本版把多选升级为
 编辑模式，加入与 DSH 两端同步的会话/工作区管理、文件夹式工作区、按 DSH 样式重做的
 原生 Markdown 渲染，并让工作区真正成为可逐级展开/收起的文件夹。v0.5 增加图形化文件夹
@@ -36,7 +36,9 @@ DSH 的 HarmonyOS 原生助手。电脑上的 DeepSeek Harness 负责模型、�
   可查看电脑 DSH 的插件包并启用或停用（安装、移除、更新与配置仍只在桌面 DSH 完成）；
   alpha.2 进一步按 DSH 的 `EXPERIMENTAL_BUNDLES` 区分“实验性插件”组，并按 DSH 的
   `HIDDEN_BUNDLES` 隐藏内置包；alpha.3 将 App 显示名从 DSH 改为 DSHA；alpha.4 补全自动审查
-  的移动端审批状态与结果提示，并新增语音输入网关接口（录音界面后续接入）。
+  的移动端审批状态与结果提示，并新增语音输入网关接口（录音界面后续接入）；alpha.5 支持在手机上
+  实时处理审批请求（允许一次 / 拒绝），与电脑端先到先得，并在网关启动时修复归档管理器重载后
+  遗留的已关闭域缓存。
 
 ## 已经实现
 
@@ -90,6 +92,8 @@ DSH 的 HarmonyOS 原生助手。电脑上的 DeepSeek Harness 负责模型、�
 - **学习对话闭环**：文字、最多 4 张系统相册图片（含截图）、流式回答、停止生成、
   重新打开历史会话；实时思考与工具进度以 DSH 式可折叠过程行显示（思考摘要、工具参数/结果、
   进行中/已完成/失败状态）。
+- **移动端审批**：需要确认的工具调用会实时出现在手机端（工具名、原因），可选“允许一次 / 拒绝”；
+  电脑端也可同时处理，先到先得。仅对单次调用生效，不自动批准；网关必须保持运行。
 - **同步与恢复**：流式连接断开后自动重连并读取 DSH 快照；首页显示电脑在线状态；
   配对令牌和服务器地址保存在 App 本地。
 - **轻量事件呈现**：最终回答、工具进度/结果、审批等待提示、会话标题变化都会进入
@@ -207,19 +211,21 @@ cd projects/dsh-harmony-assistant/gateway
 node --test --test-isolation=none test/*.test.mjs
 ```
 
-当前 **40 passed / 0 failed**。覆盖时间线整理、工具/标题/错误事件、配对鉴权、工作区/会话、
+当前 **44 passed / 0 failed**。覆盖时间线整理、工具/标题/错误事件、配对鉴权、工作区/会话、
 文字与图片 prompt、取消、设备自助撤销、多设备列表与移除、DSH 语言/外观偏好读写与
 revision 冲突、HMR 上下文写入、工作区父级与归档/置顶元数据、会话批量置顶/归档操作
 （含进行中归档拒绝与非法输入）、会话重命名/删除、工作区重命名/归档/删除/归档全部会话、
 归档工作区过滤与未分组映射、归档管理插件缺失时的 503 降级、DSH 0.4 默认环境目录与
-按会话记账的归属、允许同名工作区、NDJSON 流和历史快照。
+按会话记账的归属、允许同名工作区、NDJSON 流和历史快照；alpha.5 覆盖待审批转发（仅允许一次 /
+拒绝）、非法结果与不存在请求、归档域失效缓存恢复。
 新增的 `POST /v1/workspaces` 覆盖使用已有目录创建、默认/指定标题、重复目录返回已有
 工作区、空路径与无效目录拒绝；v0.5 又覆盖文件夹浏览、工作区多文件夹/主目录保护、
 `/v1/options`，新对话的预设/模型/权限应用、失败清理和旧对话选项切换；v0.6 覆盖
 模型设置快照的密钥脱敏、一次性加密信封、篡改/跨设备/重放拒绝、提供商增删改校验、
 辅助模型与只读拒绝。
 真实 DSH 集成与平板真机验证见
-[v0.7.0-alpha.4 验证记录](docs/verification-v0.7.0-alpha.4.md)，历史记录保留
+[v0.7.0-alpha.5 验证记录](docs/verification-v0.7.0-alpha.5.md)，历史记录保留
+[v0.7.0-alpha.4 验证](docs/verification-v0.7.0-alpha.4.md)、
 [v0.7.0-alpha.1 验证](docs/verification-v0.7.0-alpha.1.md)、
 [v0.6.0-alpha.9 验证](docs/verification-v0.6.0-alpha.9.md)、
 [v0.6.0-alpha.8 验证](docs/verification-v0.6.0-alpha.8.md)、
@@ -267,7 +273,10 @@ DSH 0.4 的网关适配记录见
 - [v0.6.0-alpha.8 验证记录](docs/verification-v0.6.0-alpha.8.md)
 - [v0.6.0-alpha.9 验证记录](docs/verification-v0.6.0-alpha.9.md)
 - [v0.7.0-alpha.1 验证记录](docs/verification-v0.7.0-alpha.1.md)
+- [v0.7.0-alpha.2 验证记录](docs/verification-v0.7.0-alpha.2.md)
+- [v0.7.0-alpha.3 验证记录](docs/verification-v0.7.0-alpha.3.md)
 - [v0.7.0-alpha.4 验证记录](docs/verification-v0.7.0-alpha.4.md)
+- [v0.7.0-alpha.5 验证记录](docs/verification-v0.7.0-alpha.5.md)
 - [应用图标](docs/app-icon.md)
 - [对话空态插画](docs/chat-artwork.md)
 - [v0.6.0 深度审查](docs/review-v0.6.0-alpha.1.md)
@@ -294,6 +303,7 @@ DSH 0.4 的网关适配记录见
 - [v0.7.0-alpha.2 方案](docs/plan-v0.7.0-alpha.2.md)
 - [v0.7.0-alpha.3 方案](docs/plan-v0.7.0-alpha.3.md)
 - [v0.7.0-alpha.4 方案](docs/plan-v0.7.0-alpha.4.md)
+- [v0.7.0-alpha.5 方案](docs/plan-v0.7.0-alpha.5.md)
 - [v0.2.0-alpha.2 方案](docs/plan-v0.2.0-alpha.2.md)
 - [v0.2.0-alpha.1 方案](docs/plan-v0.2.0-alpha.1.md)
 

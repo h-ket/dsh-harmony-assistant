@@ -163,6 +163,8 @@ export class HarmonyGateway {
     this.stopping = false
     this.modelSettings = null
     this.archiveStateWarned = false
+    this.approvals = new Map()
+    this.approvalDisposer = null
   }
 
   log(level, message, extra) {
@@ -187,9 +189,11 @@ export class HarmonyGateway {
 
   async start() {
     this.startedAt = Date.now()
+    this.installApprovalListener()
     mkdirSync(this.config.mobileWorkspacePath, { recursive: true })
     this.store = new StateStore(this.config.stateDir, { pairingCode: this.config.pairingCode })
     await this.store.load()
+    await this.resetClosedArchiveDomainCache()
     // publish the mobile workspace in DSH's durable workspace registry
     const mobileWorkspace = await this.ctx.workspaceRegistry.create(
       this.config.mobileWorkspacePath,
@@ -239,6 +243,14 @@ export class HarmonyGateway {
 
   async stop() {
     this.stopping = true
+    if (typeof this.approvalDisposer === 'function') {
+      try { this.approvalDisposer() } catch {}
+      this.approvalDisposer = null
+    }
+    for (const pending of this.approvals.values()) {
+      try { pending.resolve('cancelled') } catch {}
+    }
+    this.approvals.clear()
     if (this.saveSeenTimer) clearTimeout(this.saveSeenTimer)
     for (const stream of this.streams) {
       try { stream.abort.abort() } catch {}
@@ -254,6 +266,82 @@ export class HarmonyGateway {
       })
     }
     this.server = null
+  }
+
+  installApprovalListener() {
+    if (this.approvalDisposer) return
+    const handler = (req, next) => this.handleApprovalRequest(req, next)
+    try {
+      this.approvalDisposer = this.ctx.on('approval/request', handler, { prepend: true })
+    } catch (error) {
+      try {
+        this.approvalDisposer = this.ctx.on('approval/request', handler)
+      } catch (inner) {
+        this.log('warn', 'could not register mobile approval listener', inner?.message || String(inner))
+      }
+    }
+  }
+
+  // Answerers are a waterfall: keep asking the mobile device and also let the
+  // desktop answerer (next()) decide. A real desktop allow/reject wins too; a
+  // missing desktop answerer or a cancel caused by an aborted signal is left to
+  // the mobile decision instead of immediately failing the request.
+  handleApprovalRequest(req, next) {
+    if (this.stopping || !req || !req.agent || typeof req.agent.id !== 'string') {
+      return typeof next === 'function' ? next() : Promise.resolve('unavailable')
+    }
+    const id = randomUUID()
+    return new Promise(resolve => {
+      let settled = false
+      const item = {
+        id,
+        sessionId: req.agent.id,
+        toolName: typeof req.toolName === 'string' ? req.toolName : '',
+        callId: typeof req.callId === 'string' ? req.callId : '',
+        reason: typeof req.reason === 'string' ? req.reason : '',
+        createdAt: Date.now(),
+        signal: req.signal,
+        resolve: null,
+      }
+      const onAbort = () => finish('cancelled')
+      const finish = (outcome) => {
+        if (settled) return
+        settled = true
+        this.approvals.delete(id)
+        if (item.signal && typeof item.signal.removeEventListener === 'function') {
+          item.signal.removeEventListener('abort', onAbort)
+        }
+        resolve(outcome)
+      }
+      item.resolve = finish
+      this.approvals.set(id, item)
+      if (item.signal) {
+        if (item.signal.aborted) {
+          finish('cancelled')
+          return
+        }
+        if (typeof item.signal.addEventListener === 'function') {
+          item.signal.addEventListener('abort', onAbort, { once: true })
+        }
+      }
+      if (typeof next !== 'function') return
+      Promise.resolve().then(() => next()).then(outcome => {
+        if (outcome === 'allowed-once' || outcome === 'rejected') finish(outcome)
+      }).catch(() => {})
+    })
+  }
+
+  publicApprovals() {
+    return Array.from(this.approvals.values())
+      .sort((left, right) => left.createdAt - right.createdAt)
+      .map(item => ({
+        id: item.id,
+        sessionId: item.sessionId,
+        toolName: item.toolName,
+        callId: item.callId,
+        reason: item.reason,
+        createdAt: item.createdAt,
+      }))
   }
 
   sendJson(res, status, payload) {
@@ -365,6 +453,23 @@ export class HarmonyGateway {
     }
 
     const device = this.authenticate(req)
+    if (parts[1] === 'approvals' && parts.length === 2 && method === 'GET') {
+      return this.sendJson(res, 200, { ok: true, approvals: this.publicApprovals() })
+    }
+    if (parts[1] === 'approvals' && parts.length === 3 && method === 'POST') {
+      const body = await this.readJson(req)
+      const outcome = body.outcome
+      if (outcome !== 'allowed-once' && outcome !== 'rejected') {
+        throw new HttpError(400, 'approvals/invalid', '审批结果无效')
+      }
+      const pending = this.approvals.get(parts[2])
+      if (!pending) {
+        throw new HttpError(404, 'approvals/not-found', '该审批请求已处理或不存在')
+      }
+      pending.resolve(outcome)
+      this.log('info', `mobile approval ${outcome} for ${pending.toolName || 'tool'} in session ${pending.sessionId}`)
+      return this.sendJson(res, 200, { ok: true, id: parts[2], outcome })
+    }
     if (parts[1] === 'bootstrap' && method === 'GET') {
       // Read the archive overlay once so workspaces, sessions and the
       // availability flag in this response describe the same state.
@@ -1095,6 +1200,45 @@ export class HarmonyGateway {
         this.log('error', 'workspace archive metadata failed', error?.message || String(error))
       }
       return null
+    }
+  }
+
+  /**
+   * Archive Manager (1.12.x) overlays its methods onto DSH's workspace registry
+   * and memoizes the opened storage domain on that registry. Disabling and
+   * re-enabling the bundle closes the domain without dropping the memo, so
+   * later calls observe "domain ... is closed" even though the bundle is back.
+   * When that specific stale state is detected, drop only that memo so the
+   * plugin can open the domain again; every other failure stays untouched.
+   */
+  async resetClosedArchiveDomainCache() {
+    const registry = this.ctx.workspaceRegistry
+    if (!registry || typeof registry.archivedWorkspacesReadOnly !== 'function') return
+    try {
+      await registry.archivedWorkspacesReadOnly()
+      return
+    } catch (error) {
+      const message = error?.message || String(error)
+      if (!/domain '.*' is closed/.test(message)) {
+        this.log('warn', 'archive workspace check failed during startup', message)
+        return
+      }
+    }
+    let dropped = false
+    try {
+      if (Object.prototype.hasOwnProperty.call(registry, 'archivedWorkspacesDomainPromise')) {
+        dropped = delete registry.archivedWorkspacesDomainPromise
+      }
+    } catch {}
+    if (!dropped) {
+      this.log('warn', 'archive workspace domain is closed and its cache could not be reset')
+      return
+    }
+    try {
+      await registry.archivedWorkspacesReadOnly()
+      this.log('warn', 'reset stale archive workspace domain cache')
+    } catch (error) {
+      this.log('warn', 'archive workspace domain reset did not recover', error?.message || String(error))
     }
   }
 

@@ -1,6 +1,9 @@
 import { http } from '@kit.NetworkKit'
 import {
   ApiError,
+  ApprovalDecisionRequest,
+  ApprovalDecisionResponse,
+  ApprovalsResponse,
   BootstrapResponse,
   CancelResponse,
   ConversationOptionsResponse,
@@ -411,6 +414,18 @@ export class GatewayClient {
   async speechCatalog(): Promise<SpeechCatalogResponse> {
     const text: string = await this.request('/v1/speech/catalog', http.RequestMethod.GET, '')
     return JSON.parse(text) as SpeechCatalogResponse
+  }
+
+  async listApprovals(): Promise<ApprovalsResponse> {
+    const text: string = await this.request('/v1/approvals', http.RequestMethod.GET, '')
+    return JSON.parse(text) as ApprovalsResponse
+  }
+
+  async decideApproval(id: string, outcome: string): Promise<ApprovalDecisionResponse> {
+    const body: ApprovalDecisionRequest = { outcome: outcome }
+    const text: string = await this.request('/v1/approvals/' + encodeURIComponent(id),
+      http.RequestMethod.POST, JSON.stringify(body))
+    return JSON.parse(text) as ApprovalDecisionResponse
   }
 
   async transcribeSpeech(audioBase64: string, providerId?: string, language?: string): Promise<SpeechTranscribeResponse> {

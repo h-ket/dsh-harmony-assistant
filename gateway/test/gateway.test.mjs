@@ -339,9 +339,14 @@ async function setup(options = {}) {
     delete registry.deleteSession
   }
   const fakeSettings = options.noSettings ? null : createFakeSettings(options)
+  const listeners = new Map()
   const ctx = {
     sessionController: controller,
     workspaceRegistry: registry,
+    on(name, listener) {
+      listeners.set(name, listener)
+      return () => listeners.delete(name)
+    },
     speechController: {
       async catalog() {
         return {
@@ -429,9 +434,18 @@ async function setup(options = {}) {
     },
   }
   if (fakeSettings) ctx.settings = fakeSettings.service
+  if (options.closedArchiveDomainBeforeStart) {
+    registry.archivedWorkspacesDomainPromise = { stale: true }
+    registry.archivedWorkspacesReadOnly = async function () {
+      if (Object.prototype.hasOwnProperty.call(this, 'archivedWorkspacesDomainPromise')) {
+        throw new Error("domain 'archive_manager_workspaces' is closed")
+      }
+      return { archivedWorkspaces: archivedWorkspaceIds.map(workspaceId => ({ workspaceId, archivedAt: 1 })) }
+    }
+  }
   const gateway = new HarmonyGateway(ctx, { host: '127.0.0.1', port: 0, stateDir, mobileWorkspacePath: mobilePath, pairingCode: PAIR_CODE })
   await gateway.start()
-  return { gateway, temp, calls, followRequests, settings: fakeSettings, workspaces, sessionItems }
+  return { gateway, temp, calls, followRequests, settings: fakeSettings, workspaces, sessionItems, listeners }
 }
 
 function url(gateway, pathname) {
@@ -1952,6 +1966,72 @@ test('gateway exposes speech catalog and transcribes one recording', async () =>
     })
     assert.equal(invalid.status, 400)
     assert.equal((await invalid.json()).error.code, 'speech/invalid')
+  } finally {
+    await gateway.stop()
+    await rm(temp, { recursive: true, force: true })
+  }
+})
+
+test('gateway relays one approval request to mobile and accepts allow or reject', async () => {
+  const { gateway, temp, listeners } = await setup()
+  try {
+    const handler = listeners.get('approval/request')
+    assert.equal(typeof handler, 'function')
+    const pairResponse = await fetch(url(gateway, '/v1/pair'), {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ code: PAIR_CODE, deviceName: 'MatePad 测试', platform: 'HarmonyOS' }),
+    })
+    const paired = await pairResponse.json()
+    const auth = { authorization: `Bearer ${paired.token}`, 'content-type': 'application/json' }
+
+    const outcomePromise = handler(
+      { agent: { id: 'session-existing' }, toolName: 'pwsh', callId: 'call-1', reason: 'auto review denied' },
+      () => Promise.resolve('unavailable'),
+    )
+    let listed = await (await fetch(url(gateway, '/v1/approvals'), { headers: auth })).json()
+    assert.equal(listed.approvals.length, 1)
+    assert.equal(listed.approvals[0].toolName, 'pwsh')
+    assert.equal(listed.approvals[0].reason, 'auto review denied')
+    assert.equal(listed.approvals[0].sessionId, 'session-existing')
+
+    const invalid = await fetch(url(gateway, '/v1/approvals/' + listed.approvals[0].id), {
+      method: 'POST', headers: auth, body: JSON.stringify({ outcome: 'maybe' }),
+    })
+    assert.equal(invalid.status, 400)
+
+    const decided = await fetch(url(gateway, '/v1/approvals/' + listed.approvals[0].id), {
+      method: 'POST', headers: auth, body: JSON.stringify({ outcome: 'allowed-once' }),
+    })
+    assert.equal(decided.status, 200)
+    assert.equal(await outcomePromise, 'allowed-once')
+    listed = await (await fetch(url(gateway, '/v1/approvals'), { headers: auth })).json()
+    assert.equal(listed.approvals.length, 0)
+
+    const rejectedPromise = handler(
+      { agent: { id: 'session-existing' }, toolName: 'pwsh', reason: 'needs review' },
+      () => Promise.resolve('unavailable'),
+    )
+    const second = await (await fetch(url(gateway, '/v1/approvals'), { headers: auth })).json()
+    assert.equal(second.approvals.length, 1)
+    const rejected = await fetch(url(gateway, '/v1/approvals/' + second.approvals[0].id), {
+      method: 'POST', headers: auth, body: JSON.stringify({ outcome: 'rejected' }),
+    })
+    assert.equal(rejected.status, 200)
+    assert.equal(await rejectedPromise, 'rejected')
+  } finally {
+    await gateway.stop()
+    await rm(temp, { recursive: true, force: true })
+  }
+})
+
+test('gateway clears a stale closed archive workspace domain cache on start', async () => {
+  const { gateway, temp } = await setup({ closedArchiveDomainBeforeStart: true })
+  try {
+    const registry = gateway.ctx.workspaceRegistry
+    assert.equal(Object.prototype.hasOwnProperty.call(registry, 'archivedWorkspacesDomainPromise'), false)
+    const state = await registry.archivedWorkspacesReadOnly()
+    assert.deepEqual(state.archivedWorkspaces, [])
   } finally {
     await gateway.stop()
     await rm(temp, { recursive: true, force: true })

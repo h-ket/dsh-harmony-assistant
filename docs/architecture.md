@@ -9,6 +9,7 @@ dsh-harmony-assistant-gateway
   ├─ 设备配对、令牌鉴权、本机管理页
   ├─ 工作区树/归档/置顶元数据、会话列表/新建、prompt/cancel、会话与工作区管理
   ├─ 只读目录名浏览、工作区多文件夹编辑、对话预设/模型/权限目录与切换
+  ├─ 审批应答器（approval/request）→ 手机待审批队列
   └─ sessionController.follow → Timeline → 移动端时间线帧
   ▼
 DSH Runtime：模型、工具、技能、MCP、内置/插件会话、审批
@@ -33,6 +34,11 @@ DSH Runtime：模型、工具、技能、MCP、内置/插件会话、审批
   DSH 的配置事务嵌套错误。
 - 语音输入起步：`GET /v1/speech/catalog` 与 `POST /v1/speech/transcribe` 封装 DSH
   `speechController`，只接受设备令牌；转写不写会话事件，DSH 未提供语音服务时 503。
+- 移动端审批：网关监听 DSH `approval/request` waterfall，将待审批请求放入内存队列，
+  通过仅设备令牌可用的 `GET /v1/approvals` / `POST /v1/approvals/:id` 供 App 查询与决定。
+  手机与电脑都是应答者，先决定者生效；只接受 `allowed-once` 与 `rejected`，不自动批准。
+  网关停止或请求被取消时，挂起项按 `cancelled` 收尾。启动时若发现 DSH 归档管理器重载后
+  遗留的已关闭归档域缓存，只清除该项缓存以便重新打开归档域。
 - 受限插件管理：`GET /v1/plugins` 仅返回插件包名称、本地化标题/说明、版本、启用状态、
   是否官方/实验性/已安装/可移除及行数，不返回本机路径或安装凭证；实验性由 DSH
   `@deepseek-ai/dsh-official-bundles` 的 `EXPERIMENTAL_BUNDLES` 判定，网关运行时优先读取
@@ -194,6 +200,7 @@ DSH Runtime：模型、工具、技能、MCP、内置/插件会话、审批
 | 会话置顶/归档 | `pin/unpin/archive/unarchive` 白名单；归档运行中拒绝，置顶已归档拒绝 |
 | 会话删除 | 仅具名 `/v1/sessions/:id/delete`；调用 Archive Manager 的 `deleteSession`，拒绝运行中会话；无插件时 503，绝不直接删文件 |
 | 工作区管理 | 重命名用核心 `setTitle`，归档全部会话用原子 `archiveAllSessions`，删除仅移注册并让会话进 Ungrouped；默认工作区受保护。归档工作区依赖 Archive Manager，App 不提供恢复入口 |
+| 工具审批 | 电脑端与手机端先到先得；只允许“允许一次”或“拒绝”，不提供永久允许与自动批准；待审批列表与决定接口仅已配对设备可用 |
 | 图片 | App 选图后转 base64 经局域网发给网关，再由 DSH attachment 服务持久化 |
 | 共享偏好 | App 只能读写白名单内的 `language` / `appearance`；不含其他 namespace、模型凭据或完整配置 |
 
@@ -203,7 +210,8 @@ DSH Runtime：模型、工具、技能、MCP、内置/插件会话、审批
   中途切换 Agent 预设（DSH 本身也会固定已开始会话的预设）；
 - 设置的“新对话默认”是 App 本机偏好，不写入 DSH 的默认配置；但新对话实际创建时，
   模型选择仍经 DSH `selectModel` 并按其约定更新 DSH 默认模型；
-- 手机端审批仍是只读提示；
+- 手机端审批依赖网关在线与 App 前台轮询；网关离线时审批只能在电脑端完成，App 在后台时
+  不会弹窗，回到前台后仍挂起的请求会显示；
 - 图片历史重新打开时只显示“图片 × N”占位（本轮本地预览正常）；图片读取接口可以在后续加；
 - 网关仅使用 Node 内置模块，无第三方依赖；App 只声明 `INTERNET` 权限与相册选择器。
 - Markdown 为轻量自研解析器：不支持 LaTeX 公式、原始 HTML、脚注、全语言 Shiki 或自动
