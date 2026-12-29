@@ -611,7 +611,8 @@ DSH 安装包，失败时回退到与 DSH 0.4.0-rc.2 一致的镜像集合。只
 
 网关在启动时注册 DSH `approval/request` 应答器，同时把请求交给后续应答器（电脑端）。
 手机与电脑任一方先给出决定即生效；等待期间请求被取消时按 `cancelled` 收尾，网关停止时
-所有挂起项也按 `cancelled` 收尾。
+所有挂起项也按 `cancelled` 收尾。会话流不再为 `approval/asked` 生成“等待确认”提示；
+`approval/decided` 仍生成不区分处理端的“审批已处理：已允许 / 已拒绝 / 已取消 / 不可用”提示。
 
 ### `POST /v1/approvals/:id`
 

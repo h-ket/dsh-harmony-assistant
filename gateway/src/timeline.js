@@ -8,7 +8,7 @@
  */
 
 export const PROTOCOL_VERSION = 1
-export const GATEWAY_VERSION = '0.7.0-alpha.5'
+export const GATEWAY_VERSION = '0.7.0-alpha.6'
 
 const MAX_TOOL_ARGUMENTS = 4000
 const MAX_TOOL_OUTPUT = 4000
@@ -237,28 +237,9 @@ export class Timeline {
         break
       }
 
-      case 'approval/asked': {
-        const id = asString(data.id)
-        if (!id) break
-        const toolName = asString(data.toolName) || '工具操作'
-        const reason = asString(data.reason).trim()
-        const item = {
-          id: `approval:${id}`,
-          kind: 'notice',
-          level: 'warning',
-          time: Number(event.time) || 0,
-          text: `等待确认：${toolName}${reason.length > 0 ? ' · ' + reason : ''}`,
-          state: 'pending',
-        }
-        this.upsert(item)
-        emitItem(item)
-        break
-      }
-
       case 'approval/decided': {
         const id = asString(data.id)
         if (!id) break
-        const previous = this.byId.get(`approval:${id}`)
         const outcome = asString(data.outcome)
         const outcomeLabel = outcome === 'allowed-once' ? '已允许'
           : outcome === 'rejected' ? '已拒绝'
@@ -268,7 +249,7 @@ export class Timeline {
           id: `approval:${id}`,
           kind: 'notice',
           level: 'info',
-          time: previous?.time ?? (Number(event.time) || 0),
+          time: Number(event.time) || 0,
           text: `审批已处理：${outcomeLabel}`,
           state: 'decided',
         }
