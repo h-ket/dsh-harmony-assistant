@@ -174,13 +174,15 @@ export class ModelChannel {
     if (!issued) {
       throw new ModelChannelError(409, 'model-settings/challenge-stale', '安全请求已过期或已使用，请刷新后重试')
     }
-    this.challenges.delete(payload.challenge)
-    if (issued.expiresAt <= this.now()) {
-      throw new ModelChannelError(409, 'model-settings/challenge-stale', '安全请求已过期，请刷新后重试')
-    }
     if (issued.deviceId !== deviceId) {
+      // Do not consume another device's challenge on a device mismatch.
       throw new ModelChannelError(403, 'model-settings/challenge-device', '安全请求不属于当前设备')
     }
+    if (issued.expiresAt <= this.now()) {
+      this.challenges.delete(payload.challenge)
+      throw new ModelChannelError(409, 'model-settings/challenge-stale', '安全请求已过期，请刷新后重试')
+    }
+    this.challenges.delete(payload.challenge)
     return payload
   }
 }

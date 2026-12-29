@@ -1,46 +1,43 @@
-# 多模型代码审查记录：v0.3.0-alpha.1
+# 多模型代码审查记录：v0.6.0-alpha.3
 
-日期：2026-12-27  
-范围：`dsh-harmony-assistant` 的未提交 v0.3.0-alpha.1 diff（App + gateway + docs）  
-审查模型：GLM-5.3、Hy4 flash（分别独立只读审查，不共享发现）。两者均重跑网关测试，
-确认无 `state.json`、令牌、签名材料或测试专用代码进入 diff。
+日期：2026-12-29
+范围：`dsh-harmony-assistant` 全项目（App ArkTS、gateway Node ESM、docs、仓库卫生），基线 `v0.6.0-alpha.2`（`3f47084`）。
+审查模型：Hy4.1 flash（网关安全与架构，独立只读）、Kimi-K3.2-Flash（App 代码质量，独立只读）、GLM-5.3-Flash（文档与仓库卫生，独立只读）。
+说明：本轮尝试用 `opencode-go/glm-5.3`、`opencode-go/deepseek-v4.1-flash`、`codearts/deepseek-v4.1-flash-1017` 等指定模型时均返回 403/402 认证错误，已按可用模型替换，并在本记录中如实标注；三份报告均只读、不共享发现，随后由根代理交叉核验。
+历史轮次 v0.3.0-alpha.1 的审查记录见 `docs/` 与 git 历史；v0.6.0-alpha.1 的单模型深度审查见 [review-v0.6.0-alpha.1.md](docs/review-v0.6.0-alpha.1.md)。
 
-## 已采纳并修复
+## 已采纳并修复（v0.6.0-alpha.3）
 
-| 发现 | 处置 |
-|---|---|
-| 外部在 DSH/另一设备归档或删除当前会话后，手机刷新仍保持可发送 | `refreshBootstrap()` 成功后调用活动会话一致性检查并关闭失效对话；`POST /v1/sessions/:id/prompts` 增加归档只读 409 `sessions/archived-readonly`；新增回归测试 |
-| `archivedWorkspacesReadOnly()` 读取失败时 fail-open，暴露本应归档的工作区/会话 | 改为 503 `workspaces/archive-state-unavailable` 失败关闭，并记录错误；新增回归测试 |
-| 新增的管理错误码没有 App 映射，非中文界面会显示中文服务端文案 | 补齐改名/归档能力缺失、失败、标题无效、归档只读、归档状态不可用等映射；新增 12 个多语言 key（六语言各 194） |
-| 重命名输入框 `maxLength(80)` 会让长标题被静默截断 | 移除该客户端上限，标题由 DSH 的校验与投影作为唯一事实来源 |
-| 行菜单、选择态和长按入口缺少无障碍语义 | 活动行三点增加“对话操作”标签，会话行按编辑/普通模式提供选择态与长按描述，工作区行提供长按管理描述；装饰性选择圆圈隐藏，添加工作区图标不再朗读为可操作 |
-| 代码块“已复制”只按 block id 判断，两个消息中同 index 的代码块串状态 | 复制状态 key 改为 `消息 id/直播范围 + block id`，Markdown builder 逐层传入 scope |
-| 重命名错误一律 400，标题无效被 App 说成“标题为空” | 网关区分 `session/not-found`→404、`session/title-invalid`→400、`gateway/internal`→503、其他→400 `sessions/rename-failed`；App 文案区分空与无效 |
-| 确认弹层用 `.replace('{title}', ...)`，标题含 `$$`/`$&` 会被 JS 特殊替换 | 改为 `split('{title}').join(title)` 字面量插入 |
-| 归档工作区未检查运行中的会话 | 网关在保留工作区时也检查该工作区内运行中会话并返回 409；归档全部会话继续用 DSH 原子检查 |
-| `safeUrl` 只截断空格，可能把制表符/控制字符带入 `openLink` | 改为截断任意 `<=32` 或 127 控制字符，仍只允许 http(s) |
-| 刷新后残留菜单锚点、后台计时器、取消的拖拽状态 | 刷新时清理菜单与锚点；`aboutToDisappear` 清理长按/复制计时器；选择操作/开始编辑清理拖拽状态；长按菜单在 `rowActionBusy` 时拒绝重入；删除空的未使用方法 |
-
-## 接受的设计边界（不阻塞本次）
-
-- `/v1/sessions/actions` 的多 id 逐项调用不是跨 id 事务（alpha.3 已有行为，协议已注明）；
-  失败后客户端重新 bootstrap 取权威集合，不把部分成功当全成功。
-- 运行中检查依赖 `sessionController.list()` 的摘要，与 DSH/Archive Manager 调用之间仍有
-  很窄的检查后使用竞态；Archive Manager 的 `deleteSession` 没有原子活动检查。网关已做
-  可用的前置拒绝，未尝试绕过 DSH 私有活动探测接口。
-- 工作区重名检查覆盖全部已注册工作区（包括已归档），遵循 DSH 注册表标题唯一语义；
-  已归档工作区对 App 不可见，但直接调用配对 API 仍可能按 id 操作——未扩大暴露面，
-  后续可加 archived-id 404 守卫。
-- 长按菜单是 420ms 计时器，不是系统可发现上下文菜单；屏幕阅读器已补标签/描述，但未用
-  TalkBack 真机走读。拖拽/取消回弹/边缘滚动由 ArkUI 原生 `.onMove` 负责，未加触觉。
-- Markdown 仍是原生 GFM 子集；未追平 KaTeX/脚注/全语言 Shiki，转义竖线表格与 fence
-  长度等细边界按文档边界接受；图片语法仍为安全可点击链接。
-- 活动行三点菜单的 320ms 点击抑制计时器仍存在，极端快速点按可能吞掉一次行点击；
-  不影响菜单动作本身，后续可改为更精确的事件路由。
+| 发现 | 来源 | 处置 |
+|---|---|---|
+| 模型通道公钥 pinning 只比对服务端返回的 `fingerprint` 字符串，不校验 `SHA-256(SPKI)`，且用本次响应公钥加密，主动 MITM 可重放指纹并替换公钥 | App/Kimi | 新增 `fingerprintSpki()` 计算 SPKI 的 SHA-256，先验证指纹与公钥一致、再与固定值比对；加密只使用已固定的 `modelPinPublicKey`；`SecureChannel` 在 `finally` 中清零随机 AES key |
+| 挑战在设备绑定校验前被消费，其他设备可提交受害者挑战使其失效 | 网关/Hy4 | `secure-channel.js` 先校验 `deviceId` 再删除挑战，仅过期或成功后消费 |
+| 归档元数据故障时写路径未失败关闭（`cancel`/`prompt`/`stream`/`session actions`），与注释和读取降级不一致 | 网关/Hy4 | 新增 `requireArchiveState()`，上述写路径统一 503 `archive-state/unavailable`；保留读取降级与 `archiveStateAvailable` |
+| `model-settings` 的 `discover` 会将 `apiKey` 发往任意 `baseURL`（含 `127.0.0.1`、`169.254.169.254`），且回显上游异常细节 | 网关/Hy4 | `validBaseUrl` 拒绝凭据与云元数据地址；`discover` 拒绝本机/私网/回环地址；上游异常只写服务端日志，返回泛化文案 |
+| 日志注入：`message` 未净化控制字符，动态 `targetId` 可伪造日志行 | 网关/Hy4 | `log()` 对 `message` 与 `extra` 统一折叠 `\r\n` 及控制字符 |
+| 畸形 percent 编码 URL 返回 500；`methods[action]` 命中原型链 | 网关/Hy4 | URL 解码捕获 `URIError` 返回 400 `gateway/bad-path`；动作查找改用 `Object.prototype.hasOwnProperty.call` |
+| 管理页 POST 仅校验 loopback，缺少跨源保护 | 网关/Hy4 | 新增 `requireAdminRequest()` 校验 `Origin`/`Sec-Fetch-Site`，返回 403 `gateway/csrf`；协议文档补错误码 |
+| `updateSessionMeta` 手工重建对象漏拷 `model/permission/presetSelectable`，流/快照后会话标签回退默认模型 | App/Kimi | 保留原会话可选字段 |
+| `modelWriteBlocked` 在只读时静默返回；新增提供商时密钥保存失败仍显示绿色成功；`closeSettings` 未清空密钥草稿 | App/Kimi | 只读时写入 `modelActionError`；密钥失败时停留在添加页并提示；关闭设置清空 `modelAddKey` 等草稿 |
+| 重试抖动比例（0–1 小数）使用 `InputType.Number` 无法输入小数点；底部头像误用不存在的 `person` 图标 | App/Kimi | 抖动输入改 `InputType.Normal`；头像改 `user` |
+| 4 个新增 `t()` 英文键缺六语言翻译，另有 3 个安全提示未翻译 | App/Kimi | 补齐，六语言表各 **403** 个唯一 key，缺失 0；修正日语安全提示中误留的中文 |
+| 验证记录 `verification-v0.6.0-alpha.1.md` 误写 395 key（tag 实际 394）；`gateway/package.json` 声明不存在的 `README.md`；`gateway-dsh-0.4.md` 版本引言过期 | 文档/GLM | 全部修正；协议文档示例补 `archiveStateAvailable`、cancel 归档失败与两个新错误码 |
+| `gateway.js:431` 缩进错位 | 文档/GLM | 修正 |
 
 ## 审查后验证
 
-- 网关测试：**28 passed / 0 failed**（含新增归档提示拒绝与失败关闭回归）。
-- App：应用审查修复后 hvigor 再构建成功，签名 HAP 安装成功。
-- 因平板在最终构建安装后自动锁屏，审查后的最终二进制没有再次真机 UI 冒烟；此前同功能
-  集的真机结果与这一限制已写入 `docs/verification-v0.3.0-alpha.1.md`。
+- 网关测试：`node --test --test-isolation=none test/*.test.mjs`，**40 passed / 0 failed**。
+- App 构建：hvigor `assembleHap`（debug）**BUILD SUCCESSFUL**。
+- 六语言表：每语言 **403** 个唯一 key，`t()` 英文 key 缺失 0（仅余历史转义引号键已存在）。
+- 隐私扫描：无设备序列号、LAN IP、本机路径或真实密钥进入提交。
+
+## 接受的设计边界（不阻塞本次）
+
+- **App 单文件过大**：`Index.ets` 已达 10,825 行、215 个 `@State`、76 个 `@Builder`，是本轮 App 审查共识的最高优先级技术债务。拆分涉及大量跨页面状态与真机回归，放在下一独立迭代，按 `services/`（流控制、模型设置、偏好同步、列表模型）→ `components/`（chat/sidebar/settings）→ `Navigation` 路由的顺序渐进拆分。
+- **局域网明文 HTTP**：配对码/令牌/prompt 仍走 HTTP；当前安全模型是“仅可信局域网”，模型写入由端到端信封保护。中长期需 TLS 或基于配对码的会话密钥协商。
+- **历史图片回显**：网关只下发附件元数据，App 无附件下载通道；`toChatViewItem` 的 `imageUris` 为空，历史图片只剩占位标签。属于产品功能缺口，需要与网关 `/v1/attachments/:id` 一起实现。
+- **系统返回键**：`Index` 单路由无 `onBackPress`，返回键会退出 App 而非关闭弹层；建议下一迭代优先补栈式返回处理。
+- **配对码强度与有效期**：8 位纯数字、`codeCreatedAt` 未校验 TTL、限流仅按单 IP；作为局域网可信模型下的已知边界，纳入后续安全加固。
+- **公钥 pinning 仅内存**：重启后重新 TOFU；持久化固定指纹（Asset Store）与带外确认是后续增强。
+- **token 存普通 Preferences**：明文存于应用沙箱；后续迁移 AssetStore/HUKS。
+- **主题 token / Markdown 解析 / 流式性能**：裸 hex、4 反引号围栏、逐 token 全量解析、`scrollToBottom` 强制拉回等，均作为可读性/体验债务记录，不阻塞本次发版。

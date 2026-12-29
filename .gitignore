@@ -16,6 +16,8 @@ app/.build-probe.log
 app/**/.preview/
 # DevEco auto-signing writes encrypted credentials and local cert paths here.
 app/build-profile.json5
+# Module-level profile stays tracked as build config; never let DevEco write
+# signing material into it.
 
 # Local caches and logs
 .cache/

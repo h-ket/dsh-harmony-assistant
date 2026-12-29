@@ -7,6 +7,25 @@ const MODEL_CHANNEL_AAD: string = 'dsh-harmony-assistant:model-settings:v1'
 const RSA_TRANSFORMATION: string = 'RSA2048|PKCS1_OAEP|SHA256|MGF1_SHA256'
 const AES_TRANSFORMATION: string = 'AES256|GCM|NoPadding'
 
+// Compute the SHA-256 hex fingerprint of an X.509 SPKI DER base64 key so the
+// App verifies the server-provided fingerprint instead of trusting it blindly.
+export async function fingerprintSpki(publicKeySpkiBase64: string): Promise<string> {
+  const helper: util.Base64Helper = new util.Base64Helper()
+  const spki: Uint8Array = helper.decodeSync(publicKeySpkiBase64.replace(/\s+/g, ''), util.Type.BASIC)
+  if (spki.length === 0) {
+    throw new Error('empty channel public key')
+  }
+  const md: cryptoFramework.Md = cryptoFramework.createMd('SHA256')
+  await md.update({ data: spki })
+  const digest: cryptoFramework.DataBlob = await md.digest()
+  const hex: string[] = []
+  for (let i: number = 0; i < digest.data.length; i++) {
+    const byte: number = digest.data[i]
+    hex.push((byte < 16 ? '0' : '') + byte.toString(16))
+  }
+  return hex.join('')
+}
+
 // Seals one JSON request payload for the gateway's pinned model-settings key.
 // The random AES key exists only in memory and is wrapped with RSA-OAEP-SHA256.
 export async function sealModelPayload(payloadJson: string, publicKeySpkiBase64: string): Promise<SecureEnvelope> {
@@ -35,9 +54,14 @@ export async function sealModelPayload(payloadJson: string, publicKeySpkiBase64:
   const spki: Uint8Array = helper.decodeSync(publicKeySpkiBase64.replace(/\s+/g, ''), util.Type.BASIC)
   const generator: cryptoFramework.AsyKeyGenerator = cryptoFramework.createAsyKeyGenerator('RSA2048')
   const keyPair: cryptoFramework.KeyPair = await generator.convertKey({ data: spki }, null)
-  const rsa: cryptoFramework.Cipher = cryptoFramework.createCipher(RSA_TRANSFORMATION)
-  await rsa.init(cryptoFramework.CryptoMode.ENCRYPT_MODE, keyPair.pubKey, null)
-  const wrapped: cryptoFramework.DataBlob = await rsa.doFinal(rawKeyBlob)
+  let wrapped: cryptoFramework.DataBlob
+  try {
+    const rsa: cryptoFramework.Cipher = cryptoFramework.createCipher(RSA_TRANSFORMATION)
+    await rsa.init(cryptoFramework.CryptoMode.ENCRYPT_MODE, keyPair.pubKey, null)
+    wrapped = await rsa.doFinal(rawKeyBlob)
+  } finally {
+    rawKey.data.fill(0)
+  }
 
   const envelope: SecureEnvelope = {
     algorithm: MODEL_CHANNEL_ALGORITHM,

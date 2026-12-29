@@ -1,6 +1,6 @@
-{
+﻿{
   "name": "dsh-harmony-assistant-gateway",
-  "version": "0.6.0-alpha.2",
+  "version": "0.6.0-alpha.3",
   "description": "LAN gateway for dsh-harmony-assistant. Runs inside DeepSeek Harness as a narrow Host plugin.",
   "type": "module",
   "license": "MIT",
@@ -16,7 +16,6 @@
     "locale",
     "cordis.patch.yml",
     "icon.svg",
-    "README.md",
     "docs"
   ],
   "engines": {

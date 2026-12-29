@@ -1,4 +1,4 @@
-# 局域网网关协议 v1
+﻿# 局域网网关协议 v1
 
 约定：
 
@@ -62,7 +62,8 @@
     { "id": "session-...", "title": "标题", "workspaceId": "ws-mobile", "running": false, "updatedAt": 0, "preset": "standard", "model": { "provider": "...", "model": "...", "reasoningEffort": "max" }, "permission": "workspace-write" }
   ],
   "archivedSessionIds": ["session-old"],
-  "pinnedSessionIds": []
+  "pinnedSessionIds": [],
+  "archiveStateAvailable": true
 }
 ```
 
@@ -74,7 +75,7 @@ DSH 0.4 起不同工作区允许同名。
 
 `bootstrap.archiveStateAvailable`：为 `false` 表示网关无法确认已归档工作区，本次
 `workspaces` / `sessions` 未按已归档工作区过滤；App 显示提示，但连接保持在线。写
-操作（如发送消息）在该状态下仍按原有规则失败关闭。
+操作（如发送消息）在该状态下仍按原有规则失败关闭。`POST /v1/sessions/:id/cancel` 在归档状态不可确认时返回 503 `archive-state/unavailable`，与提示/流/批量操作一致。
 
 `workspaces` 返回全部已注册工作区（包括暂无会话的工作区），但会排除 DSH Archive Manager
 标记为已归档的工作区；对应工作区的会话也从 `sessions` 排除，而不会变成未分组。
@@ -558,7 +559,8 @@ HTTP 409 `model-settings/challenge-stale`；设备不匹配返回 403；信封�
 
 | HTTP | code | 含义 |
 |---|---|---|
-| 400 | `gateway/bad-json` / `gateway/empty-prompt` / `gateway/bad-image` | 请求不合法 |
+| 400 | `gateway/bad-json` / `gateway/bad-path` / `gateway/empty-prompt` / `gateway/bad-image` | 请求不合法 |
+| 403 | `gateway/csrf` | 本机管理页拒绝跨源 POST |
 | 401 | `gateway/unauthorized` | 缺少或无效设备令牌 |
 | 403 | `gateway/pair-denied` / `gateway/local-only` | 配对码错 / 非回环访问管理页 |
 | 404 | `gateway/not-found` / `workspace/not-found` | 路由或工作区不存在 |

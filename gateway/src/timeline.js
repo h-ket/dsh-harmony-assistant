@@ -1,4 +1,4 @@
-/**
+﻿/**
  * DSH session events -> mobile timeline.
  *
  * The mobile protocol deliberately exposes a small, stable vocabulary instead
@@ -8,7 +8,7 @@
  */
 
 export const PROTOCOL_VERSION = 1
-export const GATEWAY_VERSION = '0.6.0-alpha.2'
+export const GATEWAY_VERSION = '0.6.0-alpha.3'
 
 const MAX_TOOL_ARGUMENTS = 4000
 const MAX_TOOL_OUTPUT = 4000

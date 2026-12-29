@@ -608,7 +608,18 @@ export class ModelSettingsService {
     const request = {}
     if (typeof payload.provider === 'string' && PROVIDER_ID.test(payload.provider)) request.provider = payload.provider
     if (typeof payload.baseURL === 'string' && payload.baseURL.length > 0) {
-      request.baseURL = this.validBaseUrl(payload.baseURL, '基础地址')
+      const baseUrl = this.validBaseUrl(payload.baseURL, '基础地址')
+      // Discovery may carry a one-shot apiKey, so refuse local/private targets
+      // to avoid sending it to host services or the cloud metadata endpoint.
+      const parsed = new URL(baseUrl)
+      const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '')
+      if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') ||
+        /^127\./.test(host) || /^10\./.test(host) || /^192\.168\./.test(host) ||
+        /^169\.254\./.test(host) || /^::1$/.test(host) || /^fc|^fd/.test(host) ||
+        /^172\.(1[6-9]|2\d|3[01])\./.test(host)) {
+        throw new ModelSettingsError(400, 'model-settings/bad-url', '模型发现不能使用本机或内网地址')
+      }
+      request.baseURL = baseUrl
     }
     if (typeof payload.api === 'string' && payload.api.length > 0) {
       if (!FALLBACK_PROTOCOLS.includes(payload.api) && !(await this.snapshotSchema()).protocols.includes(payload.api)) {
@@ -628,8 +639,10 @@ export class ModelSettingsService {
     try {
       models = await llm.discoverModels(PI_AI_NS, request)
     } catch (error) {
-      const message = typeof error?.message === 'string' && error.message.length <= 500 ? error.message : '模型端点没有返回可用列表'
-      throw new ModelSettingsError(400, 'model-settings/discovery-failed', message)
+      // Upstream errors can contain internal URLs or header fragments; log for
+      // local diagnosis and return a generic message to the paired client.
+      this.gateway.log('error', 'model discovery failed', error?.message || String(error))
+      throw new ModelSettingsError(400, 'model-settings/discovery-failed', '模型端点没有返回可用列表')
     }
     return {
       ok: true,
@@ -741,6 +754,13 @@ export class ModelSettingsService {
     }
     if (url.protocol !== 'http:' && url.protocol !== 'https:') {
       throw new ModelSettingsError(400, 'model-settings/bad-url', `${label}必须使用 HTTP 或 HTTPS`)
+    }
+    if (url.username.length > 0 || url.password.length > 0) {
+      throw new ModelSettingsError(400, 'model-settings/bad-url', `${label}不能包含账号密码`)
+    }
+    const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, '')
+    if (host === '169.254.169.254' || host.startsWith('169.254.') || host === 'metadata.google.internal') {
+      throw new ModelSettingsError(400, 'model-settings/bad-url', `${label}不能使用云元数据地址`)
     }
     return value.trim()
   }

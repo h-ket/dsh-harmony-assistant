@@ -127,12 +127,13 @@ export class HarmonyGateway {
   }
 
   log(level, message, extra) {
-    // Flatten line breaks from provider or plugin messages so one event cannot
+    // Flatten control characters in both message and extra so one event cannot
     // forge extra log lines.
+    const clean = value => String(value).replace(/[\r\n\x00-\x1f\x7f]+/g, ' ')
     const suffix = extra === undefined
       ? ''
-      : ` ${String(typeof extra === 'string' ? extra : JSON.stringify(extra)).replace(/[\r\n]+/g, ' ')}`
-    const line = `${new Date().toISOString()} [${level}] ${message}${suffix}\n`
+      : ` ${clean(typeof extra === 'string' ? extra : JSON.stringify(extra))}`
+    const line = `${new Date().toISOString()} [${level}] ${clean(message)}${suffix}\n`
     try {
       const file = path.join(this.config.stateDir, 'gateway.log')
       mkdirSync(this.config.stateDir, { recursive: true })
@@ -280,7 +281,12 @@ export class HarmonyGateway {
 
   async handle(req, res) {
     const url = new URL(req.url || '/', 'http://gateway.local')
-    const parts = url.pathname.split('/').filter(Boolean).map(part => decodeURIComponent(part))
+    let parts
+    try {
+      parts = url.pathname.split('/').filter(Boolean).map(part => decodeURIComponent(part))
+    } catch {
+      throw new HttpError(400, 'gateway/bad-path', '请求路径编码无效')
+    }
     const method = req.method || 'GET'
 
     if (url.pathname === '/' || url.pathname === '/admin') {
@@ -290,12 +296,14 @@ export class HarmonyGateway {
     }
     if (url.pathname === '/admin/rotate-code' && method === 'POST') {
       this.requireLoopback(req)
+      this.requireAdminRequest(req)
       await this.store.rotatePairingCode()
       res.writeHead(303, { location: '/' })
       return res.end()
     }
     if (url.pathname === '/admin/revoke' && method === 'POST') {
       this.requireLoopback(req)
+      this.requireAdminRequest(req)
       const body = await this.readForm(req)
       await this.store.revokeDevice(String(body.get('id') || ''))
       res.writeHead(303, { location: '/' })
@@ -421,6 +429,7 @@ export class HarmonyGateway {
         return this.handlePrompt(req, res, sessionId)
       }
       if (parts[3] === 'cancel' && parts.length === 4 && method === 'POST') {
+        await this.requireArchiveState()
         const result = await this.ctx.sessionController.cancel({ sessionId })
         return this.sendJson(res, 200, { ok: true, ...jsonSafe(result) })
       }
@@ -615,7 +624,7 @@ export class HarmonyGateway {
   // a plugin-owned HTTP server inherits the HMR AsyncLocalStorage context.
   // Config writes go through HMR's serialization guard, so leave that context
   // for the write. `executing` is the HMR service's AsyncLocalStorage instance;
-  // the pinned DSH 0.3 range exposes this runtime field.
+  // provided by the installed DSH 0.4 runtime.
   runOutsideHmr(operation) {
     let hmr = null
     try {
@@ -757,6 +766,27 @@ export class HarmonyGateway {
     }
   }
 
+  // Reject cross-site form POSTs to loopback admin routes. The admin HTML is
+  // served from this origin, so Origin or Sec-Fetch-Site must stay local.
+  requireAdminRequest(req) {
+    const origin = req.headers.origin
+    if (typeof origin === 'string' && origin.length > 0) {
+      let host
+      try {
+        host = new URL(origin).host
+      } catch {
+        throw new HttpError(403, 'gateway/csrf', '管理请求来源无效')
+      }
+      if (host !== req.headers.host) {
+        throw new HttpError(403, 'gateway/csrf', '管理请求只能来自本机页面')
+      }
+    }
+    const site = req.headers['sec-fetch-site']
+    if (typeof site === 'string' && site !== 'same-origin' && site !== 'none') {
+      throw new HttpError(403, 'gateway/csrf', '管理请求只能来自本机页面')
+    }
+  }
+
   async readForm(req) {
     const chunks = []
     let total = 0
@@ -803,7 +833,7 @@ export class HarmonyGateway {
   /**
    * Resolve archived workspace ids. A missing overlay service means "nothing
    * archived"; a failing overlay returns null so read routes can degrade
-   * explicitly instead of failing the whole list, while writes stay closed.
+   * explicitly. Mutations call requireArchiveState() and fail closed.
    */
   async archivedWorkspaceIds() {
     const registry = this.ctx.workspaceRegistry
@@ -820,6 +850,15 @@ export class HarmonyGateway {
       }
       return null
     }
+  }
+
+  async requireArchiveState() {
+    const archived = await this.archivedWorkspaceIds()
+    if (archived === null) {
+      throw new HttpError(503, 'archive-state/unavailable',
+        '无法确认 DSH 已归档工作区，已拒绝本次修改')
+    }
+    return archived
   }
 
   async listWorkspaces(archivedWorkspaceIds) {
@@ -1263,6 +1302,7 @@ export class HarmonyGateway {
   }
 
   async handleSessionActions(req, res) {
+    await this.requireArchiveState()
     const body = await this.readJson(req)
     const action = body && typeof body.action === 'string' ? body.action : ''
     const methods = {
@@ -1271,7 +1311,7 @@ export class HarmonyGateway {
       archive: 'archiveSession',
       unarchive: 'unarchiveSession',
     }
-    const method = methods[action]
+    const method = Object.prototype.hasOwnProperty.call(methods, action) ? methods[action] : ''
     if (!method) throw new HttpError(400, 'sessions/action-invalid', '不支持的会话操作')
     const inputIds = body && Array.isArray(body.sessionIds) ? body.sessionIds : []
     const sessionIds = []
@@ -1581,6 +1621,7 @@ export class HarmonyGateway {
   }
 
   async handlePrompt(req, res, sessionId) {
+    await this.requireArchiveState()
     if (this.workspaceLists().archivedSessionIds.includes(sessionId)) {
       throw new HttpError(409, 'sessions/archived-readonly', '已归档的对话只读，取消归档后才能继续')
     }
@@ -1606,6 +1647,7 @@ export class HarmonyGateway {
   }
 
   async handleStream(req, res, sessionId) {
+    await this.requireArchiveState()
     res.writeHead(200, {
       'content-type': 'application/x-ndjson; charset=utf-8',
       'cache-control': 'no-cache, no-transform',

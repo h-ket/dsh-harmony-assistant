@@ -1,4 +1,4 @@
-import { bundleManager, common } from '@kit.AbilityKit'
+﻿import { bundleManager, common } from '@kit.AbilityKit'
 import { pasteboard } from '@kit.BasicServicesKit'
 import { promptAction, window } from '@kit.ArkUI'
 import { photoAccessHelper } from '@kit.MediaLibraryKit'
@@ -62,7 +62,7 @@ import {
 } from '../model/Models'
 import { GatewayClient, GatewayError, normalizeBaseUrl } from '../service/GatewayClient'
 import { LocalStore } from '../service/LocalStore'
-import { sealModelPayload } from '../service/SecureChannel'
+import { fingerprintSpki, sealModelPayload } from '../service/SecureChannel'
 import {
   FONT_DEFAULT_LEVEL,
   FONT_SCALES,
@@ -782,6 +782,8 @@ struct Index {
     this.modelSecurityError = ''
     this.modelActionMessage = ''
     this.modelActionError = ''
+    this.modelAddKey = ''
+    this.modelAddKeyVisible = false
   }
 
   private async openModelsPage(): Promise<void> {
@@ -807,7 +809,7 @@ struct Index {
       const response: ModelSettingsResponse = await client.modelSettings()
       if (response.ok !== true) {
         this.modelsError = this.t('无法读取模型设置。', 'Could not read the model settings.')
-      } else if (!this.applyModelSnapshot(response)) {
+      } else if (!await this.applyModelSnapshot(response)) {
         this.modelsError = this.t('模型设置响应无效。', 'The model settings response was invalid.')
       }
     } catch (e) {
@@ -818,7 +820,7 @@ struct Index {
     }
   }
 
-  private applyModelSnapshot(response: ModelSettingsResponse): boolean {
+  private async applyModelSnapshot(response: ModelSettingsResponse): Promise<boolean> {
     this.modelsWritable = response.writable === true
     this.modelProviders = response.providers !== undefined ? response.providers : []
     this.modelAvailableProviders = response.availableProviders !== undefined
@@ -833,7 +835,7 @@ struct Index {
     const channel: ModelChannelInfo | undefined = response.channel
     if (channel !== undefined && channel.publicKeySpki !== undefined &&
       channel.publicKeySpki.length > 0 && channel.fingerprint !== undefined) {
-      this.pinModelChannel(channel.publicKeySpki, channel.fingerprint)
+      await this.pinModelChannel(channel.publicKeySpki, channel.fingerprint)
     }
     this.modelsLoaded = true
     return true
@@ -842,16 +844,36 @@ struct Index {
   // Pin the gateway channel key on first sight. A later key change is never
   // silently accepted: the page stays read-only for writes until the user
   // reopens this page after confirming the computer.
-  private pinModelChannel(publicKeySpki: string, fingerprint: string): void {
-    if (this.modelPinLoaded && this.modelPinFingerprint.length > 0 &&
-      this.modelPinFingerprint !== fingerprint) {
+  private async pinModelChannel(publicKeySpki: string, fingerprint: string): Promise<void> {
+    if (this.modelSecurityError.length > 0) {
+      return
+    }
+    let computed: string
+    try {
+      computed = await fingerprintSpki(publicKeySpki)
+    } catch (e) {
+      this.modelSecurityError = this.t('电脑端模型加密公钥无效，已禁止写入。',
+        'The computer’s model encryption key is invalid; writes are disabled.')
+      this.modelPinPublicKey = ''
+      return
+    }
+    // Verify the advertised fingerprint against the SPKI bytes; otherwise an
+    // active MITM could replay a trusted fingerprint with its own key.
+    if (computed !== fingerprint.toLowerCase()) {
+      this.modelSecurityError = this.t('电脑端模型加密密钥指纹不匹配，已禁止写入。',
+        'The computer’s model key fingerprint does not match; writes are disabled.')
+      this.modelPinPublicKey = ''
+      return
+    }
+    if (this.modelPinLoaded && (this.modelPinFingerprint !== computed ||
+      this.modelPinPublicKey !== publicKeySpki)) {
       this.modelSecurityError = this.t(
         '电脑端模型加密密钥已变化，本次会话不再提交写入；请返回到电脑确认后重新打开此页。',
         'The computer’s model channel key changed. Writes are disabled in this session; verify the computer, then reopen this page.')
       this.modelPinPublicKey = ''
       return
     }
-    this.modelPinFingerprint = fingerprint
+    this.modelPinFingerprint = computed
     this.modelPinPublicKey = publicKeySpki
     this.modelPinLoaded = true
   }
@@ -861,6 +883,8 @@ struct Index {
       return true
     }
     if (!this.modelsWritable) {
+      this.modelActionError = this.t('当前 DSH 的模型设置为只读。',
+        'The model settings are read-only in this DSH.')
       return true
     }
     if (!this.modelPinLoaded || this.modelPinPublicKey.length === 0) {
@@ -878,7 +902,7 @@ struct Index {
       channel.challenge === undefined || channel.challenge.length === 0 || channel.fingerprint === undefined) {
       throw new Error(this.t('无法取得模型加密密钥。', 'Could not obtain the model encryption key.'))
     }
-    this.pinModelChannel(channel.publicKeySpki, channel.fingerprint)
+    await this.pinModelChannel(channel.publicKeySpki, channel.fingerprint)
     if (this.modelSecurityError.length > 0) {
       throw new Error(this.modelSecurityError)
     }
@@ -891,12 +915,17 @@ struct Index {
     const separator: string = head === '{' ? '' : ','
     const body: string = head + separator + '"v":1,"challenge":' +
       JSON.stringify(channel.challenge) + '}'
-    return await sealModelPayload(body, channel.publicKeySpki)
+    return await sealModelPayload(body, this.modelPinPublicKey)
   }
 
   private async runModelAction(payloadJson: string): Promise<boolean> {
     const client: GatewayClient | null = this.client
     if (client === null) {
+      return false
+    }
+    // Prevent overlapping writes from consuming challenges or applying stale
+    // snapshots out of order.
+    if (this.modelsBusy) {
       return false
     }
     if (this.modelWriteBlocked()) {
@@ -912,7 +941,7 @@ struct Index {
         this.modelActionError = this.t('电脑拒绝了这次修改。', 'The computer rejected this change.')
         return false
       }
-      this.applyModelSnapshot(response)
+      await this.applyModelSnapshot(response)
       this.modelActionMessage = this.t('已保存', 'Saved')
       return true
     } catch (e) {
@@ -1606,6 +1635,12 @@ struct Index {
     const key: string = this.modelAddKey.trim()
     if (key.length > 0) {
       await this.saveProviderKey(provider, key)
+      if (this.modelActionError.length > 0 || this.modelEditError.length > 0) {
+        this.modelAddError = this.t('提供商已创建，但密钥保存失败：',
+          'Provider created, but the API key could not be saved: ') +
+          (this.modelActionError.length > 0 ? this.modelActionError : this.modelEditError)
+        return
+      }
     }
     this.settingsPage = 'models'
     this.modelActionMessage = this.t('提供商已保存', 'Provider saved')
@@ -3244,7 +3279,10 @@ struct Index {
           workspaceId: item.workspaceId,
           running: running,
           updatedAt: updatedAt > 0 ? updatedAt : item.updatedAt,
-          preset: item.preset
+          preset: item.preset,
+          model: item.model,
+          permission: item.permission,
+          presetSelectable: item.presetSelectable
         })
       } else {
         next.push(item)
@@ -6344,7 +6382,7 @@ struct Index {
       } else {
         Row() {
           Stack({ alignContent: Alignment.Center }) {
-            this.AppIcon('person', 17, 'accent')
+        this.AppIcon('user', 17, 'accent')
           }
           .width(32)
           .height(32)
@@ -7586,7 +7624,7 @@ struct Index {
         (this.online ? this.t('在线', 'Online') : this.t('离线', 'Offline'))
     }
     if (kind === 'version') {
-    return '0.6.0-alpha.2'
+    return '0.6.0-alpha.3'
     }
     if (kind === 'models') {
       if (!this.modelsLoaded) {
@@ -8629,7 +8667,7 @@ struct Index {
         .fontColor(this.pal().textSecondary)
         .width('100%')
       TextInput({ text: value, placeholder: '' })
-        .type(InputType.Number)
+        .type(kind === 'retryJitter' ? InputType.Normal : InputType.Number)
         .width('100%')
         .height(40)
         .margin({ top: 6 })
