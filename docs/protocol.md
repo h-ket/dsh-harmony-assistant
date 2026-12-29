@@ -72,6 +72,10 @@
 不再按会话的 `cwd` 推断；没有记账的会话显示为未分组。工作区凭据以 `workspaceId` 为准，
 DSH 0.4 起不同工作区允许同名。
 
+`bootstrap.archiveStateAvailable`：为 `false` 表示网关无法确认已归档工作区，本次
+`workspaces` / `sessions` 未按已归档工作区过滤；App 显示提示，但连接保持在线。写
+操作（如发送消息）在该状态下仍按原有规则失败关闭。
+
 `workspaces` 返回全部已注册工作区（包括暂无会话的工作区），但会排除 DSH Archive Manager
 标记为已归档的工作区；对应工作区的会话也从 `sessions` 排除，而不会变成未分组。
 `sessions` 是 DSH 当前可见的普通顶层会话（不含空白会话、子代理会话），包含已归档会话，

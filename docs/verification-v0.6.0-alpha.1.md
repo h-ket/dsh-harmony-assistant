@@ -14,7 +14,7 @@ protocol v1。环境：DSH `0.4.0-rc.1` Desktop；HarmonyOS API 26 平板（2800
   -p buildMode=debug --no-daemon`，**BUILD SUCCESSFUL**；签名 HAP 安装成功。
 - 版本：`app.json5` 为 `0.6.0-alpha.1` / `6000001`，页面版本常量同步；
   `gateway/package.json` 与 `GATEWAY_VERSION` 为 `0.6.0-alpha.1`。
-- 六种附加语言表各 **394** 个唯一 key；模型页全部英文 key 检查 missing=0。
+- 六种附加语言表各 **395** 个唯一 key；模型页全部英文 key 检查 missing=0。
 - 安全断言：快照响应不包含完整密钥（测试用 `sk-…` 断言响应文本不含明文）；写入后
   只返回 `masked`；重放同一信封返回 409；篡改密文返回 400；其他设备使用同一挑战
   返回 403；只读部署返回 503。

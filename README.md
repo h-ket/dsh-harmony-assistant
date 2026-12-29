@@ -3,7 +3,7 @@
 DSH 的 HarmonyOS 原生助手。电脑上的 DeepSeek Harness 负责模型、工具、工作区和会话，
 手机与平板通过局域网里的窄网关接入，延续 C 端聊天 App 的使用方式。
 
-当前 App 是 **v0.6.0-alpha.1**，配套网关是 **v0.6.0-alpha.1**（DSH `0.4.0-rc.1`）：在 v0.1.0 的局域网配对、共享会话、文字/图片对话、
+当前 App 是 **v0.6.0-alpha.2**，配套网关是 **v0.6.0-alpha.2**（DSH `0.4.0-rc.1`）：在 v0.1.0 的局域网配对、共享会话、文字/图片对话、
 流式回答、新对话与停止生成之上，语言与外观沿用 DSH 的共享偏好；本版把多选升级为
 编辑模式，加入与 DSH 两端同步的会话/工作区管理、文件夹式工作区、按 DSH 样式重做的
 原生 Markdown 渲染，并让工作区真正成为可逐级展开/收起的文件夹。v0.5 增加图形化文件夹
@@ -16,7 +16,8 @@ DSH 的 HarmonyOS 原生助手。电脑上的 DeepSeek Harness 负责模型、�
   可拖动分隔条，侧栏默认 270vp、可在 220–440vp 内调整并保存到本机；alpha.6 让握柄
   只在拖动时出现，并把侧栏最小宽度改为与默认值相同的 270vp，仍可加宽至 440vp；
   v0.6.0-alpha.1 在设置中加入对标 DSH Models 的模型页，可管理提供商、模型、端点、
-  推理等级、重试策略与辅助模型，密钥经端到端加密只写不读。
+  推理等级、重试策略与辅助模型，密钥经端到端加密只写不读；alpha.2 在归档状态异常时
+  让列表读取降级并给出提示（写操作仍失败关闭），不再让 App 误判电脑离线。
 
 ## 已经实现
 
@@ -199,7 +200,8 @@ revision 冲突、HMR 上下文写入、工作区父级与归档/置顶元数据
 模型设置快照的密钥脱敏、一次性加密信封、篡改/跨设备/重放拒绝、提供商增删改校验、
 辅助模型与只读拒绝。
 真实 DSH 集成与平板真机验证见
-[v0.6.0-alpha.1 验证记录](docs/verification-v0.6.0-alpha.1.md)，历史记录保留
+[v0.6.0-alpha.2 验证记录](docs/verification-v0.6.0-alpha.2.md)，历史记录保留
+[v0.6.0-alpha.1 验证](docs/verification-v0.6.0-alpha.1.md)、
 [v0.5.0-alpha.6 验证](docs/verification-v0.5.0-alpha.6.md)、
 [v0.5.0-alpha.5 验证](docs/verification-v0.5.0-alpha.5.md)、
 [v0.5.0-alpha.4 验证](docs/verification-v0.5.0-alpha.4.md)、
@@ -228,8 +230,10 @@ DSH 0.4 的网关适配记录见
 - [v0.5.0-alpha.5 验证记录](docs/verification-v0.5.0-alpha.5.md)
 - [v0.5.0-alpha.6 验证记录](docs/verification-v0.5.0-alpha.6.md)
 - [v0.6.0-alpha.1 验证记录](docs/verification-v0.6.0-alpha.1.md)
+- [v0.6.0-alpha.2 验证记录](docs/verification-v0.6.0-alpha.2.md)
 - [应用图标](docs/app-icon.md)
 - [对话空态插画](docs/chat-artwork.md)
+- [v0.6.0 深度审查](docs/review-v0.6.0-alpha.1.md)
 - [DeepSeek Android 平板版 UI 调研（复刻参考）](docs/reference-deepseek-android-ui.md)
 - [UI 重设计说明](docs/ui-redesign.md)
 - [v0.2.0-alpha.3 方案](docs/plan-v0.2.0-alpha.3.md)

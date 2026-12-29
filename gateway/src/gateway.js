@@ -123,10 +123,15 @@ export class HarmonyGateway {
     this.saveSeenTimer = null
     this.stopping = false
     this.modelSettings = null
+    this.archiveStateWarned = false
   }
 
   log(level, message, extra) {
-    const suffix = extra === undefined ? '' : ` ${typeof extra === 'string' ? extra : JSON.stringify(extra)}`
+    // Flatten line breaks from provider or plugin messages so one event cannot
+    // forge extra log lines.
+    const suffix = extra === undefined
+      ? ''
+      : ` ${String(typeof extra === 'string' ? extra : JSON.stringify(extra)).replace(/[\r\n]+/g, ' ')}`
     const line = `${new Date().toISOString()} [${level}] ${message}${suffix}\n`
     try {
       const file = path.join(this.config.stateDir, 'gateway.log')
@@ -314,7 +319,10 @@ export class HarmonyGateway {
 
     const device = this.authenticate(req)
     if (parts[1] === 'bootstrap' && method === 'GET') {
-      const workspaces = await this.listWorkspaces()
+      // Read the archive overlay once so workspaces, sessions and the
+      // availability flag in this response describe the same state.
+      const archivedWorkspaceIds = await this.archivedWorkspaceIds()
+      const workspaces = await this.listWorkspaces(archivedWorkspaceIds)
       const workspaceLists = this.workspaceLists()
       return this.sendJson(res, 200, {
         ok: true,
@@ -323,9 +331,10 @@ export class HarmonyGateway {
         device: this.store.publicDevice(device),
         defaultWorkspaceId: this.defaultWorkspace.id,
         workspaces,
-        sessions: await this.listSessions(),
+        sessions: await this.listSessions(archivedWorkspaceIds),
         archivedSessionIds: workspaceLists.archivedSessionIds,
         pinnedSessionIds: workspaceLists.pinnedSessionIds,
+        archiveStateAvailable: archivedWorkspaceIds !== null,
       })
     }
     if (parts[1] === 'workspaces' && method === 'GET') {
@@ -791,24 +800,36 @@ export class HarmonyGateway {
     })
   }
 
+  /**
+   * Resolve archived workspace ids. A missing overlay service means "nothing
+   * archived"; a failing overlay returns null so read routes can degrade
+   * explicitly instead of failing the whole list, while writes stay closed.
+   */
   async archivedWorkspaceIds() {
     const registry = this.ctx.workspaceRegistry
     if (!registry || typeof registry.archivedWorkspacesReadOnly !== 'function') return new Set()
     try {
       const result = await registry.archivedWorkspacesReadOnly()
       const rows = result && Array.isArray(result.archivedWorkspaces) ? result.archivedWorkspaces : []
+      this.archiveStateWarned = false
       return new Set(rows.map(row => String(row.workspaceId)))
     } catch (error) {
-      this.log('error', 'workspace archive metadata failed', error?.message || String(error))
-      throw new HttpError(503, 'workspaces/archive-state-unavailable',
-        '无法确认 DSH 已归档工作区，已拒绝返回可能过期的列表')
+      if (!this.archiveStateWarned) {
+        this.archiveStateWarned = true
+        this.log('error', 'workspace archive metadata failed', error?.message || String(error))
+      }
+      return null
     }
   }
 
-  async listWorkspaces() {
+  async listWorkspaces(archivedWorkspaceIds) {
     const all = this.ctx.workspaceRegistry.list()
-    const archived = await this.archivedWorkspaceIds()
-    const list = all.filter(workspace => !archived.has(String(workspace.id)))
+    const archived = archivedWorkspaceIds === undefined
+      ? await this.archivedWorkspaceIds()
+      : archivedWorkspaceIds
+    const list = archived === null
+      ? all.slice()
+      : all.filter(workspace => !archived.has(String(workspace.id)))
     return list.map(workspace => {
       const paths = this.workspaceDirectories(workspace)
       return {
@@ -851,9 +872,11 @@ export class HarmonyGateway {
     }
   }
 
-  async listSessions() {
+  async listSessions(archivedWorkspaceIds) {
     const workspaces = this.ctx.workspaceRegistry.list()
-    const archivedWorkspaces = await this.archivedWorkspaceIds()
+    const archivedWorkspaces = archivedWorkspaceIds === undefined
+      ? await this.archivedWorkspaceIds()
+      : archivedWorkspaceIds
     const bySession = new Map()
     for (const workspace of workspaces) {
       for (const sessionId of workspace.sessionIds || []) bySession.set(sessionId, workspace)
@@ -870,7 +893,7 @@ export class HarmonyGateway {
       if (summary.parentSessionId || summary.origin === 'subagent') continue
       if (summary.blank) continue
       const workspace = bySession.get(summary.sessionId)
-      if (workspace && archivedWorkspaces.has(String(workspace.id))) continue
+      if (workspace && archivedWorkspaces !== null && archivedWorkspaces.has(String(workspace.id))) continue
       const title = titleFromSummary(summary) || this.titleCache.get(summary.sessionId) || '新对话'
       this.titleCache.set(summary.sessionId, title)
       const projections = summary.projections && summary.projections.values

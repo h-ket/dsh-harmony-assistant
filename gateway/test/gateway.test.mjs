@@ -1,4 +1,4 @@
-﻿import test from 'node:test'
+import test from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, statSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
@@ -1145,7 +1145,7 @@ test('archive-manager backed routes report a clear 503 when its methods are unav
     await rm(temp, { recursive: true, force: true })
   }
 })
-test('gateway rejects prompts on archived sessions and fails closed on archive metadata errors', async () => {
+test('gateway rejects prompts on archived sessions and degrades reads when archive metadata fails', async () => {
   const first = await setup({ archivedSessionIds: ['session-existing'] })
   try {
     const headers = await pairHeaders(first.gateway)
@@ -1169,8 +1169,14 @@ test('gateway rejects prompts on archived sessions and fails closed on archive m
       throw new Error('archive metadata unavailable')
     }
     const response = await fetch(url(second.gateway, '/v1/bootstrap'), { headers })
-    assert.equal(response.status, 503)
-    assert.equal((await response.json()).error.code, 'workspaces/archive-state-unavailable')
+    // Reads stay available and say so explicitly; archived filtering is skipped
+    // rather than failing the whole bootstrap and making the App look offline.
+    assert.equal(response.status, 200)
+    const body = await response.json()
+    assert.equal(body.archiveStateAvailable, false)
+    assert.equal(body.sessions.some(session => session.id === 'session-existing'), true)
+    const workspaces = await fetch(url(second.gateway, '/v1/workspaces'), { headers })
+    assert.equal(workspaces.status, 200)
   } finally {
     await second.gateway.stop()
     await rm(second.temp, { recursive: true, force: true })

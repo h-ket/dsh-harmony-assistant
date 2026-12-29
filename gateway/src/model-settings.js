@@ -9,6 +9,9 @@ const DEEPSEEK_DEFAULT_BASE_URL = 'https://api.deepseek.com/anthropic'
 const PROVIDER_ID = /^[A-Za-z][A-Za-z0-9._-]{0,63}$/
 const CREDENTIAL_REF = /^[A-Za-z_][A-Za-z0-9_]*$/
 const PRINTABLE_KEY = /^[\x21-\x7E]+$/
+// Schema is the single source; these lists only apply when a DSH build does not
+// expose the serialized schema, so the page can still render without guessing
+// per-request values.
 const FALLBACK_PROTOCOLS = ['openai-completions', 'openai-responses', 'anthropic-messages', 'google-generative-ai']
 const FALLBACK_REASONING_LEVELS = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']
 const FALLBACK_RETRY_CODES = [

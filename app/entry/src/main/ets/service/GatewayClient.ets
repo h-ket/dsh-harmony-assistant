@@ -63,7 +63,7 @@ interface SendPromptRequest {
   requestId: string
   text: string
   images: PromptImage[]
-  clientTimeZone: string
+  clientTimeZone?: string
 }
 
 interface RevokeDeviceRequest {
@@ -232,12 +232,17 @@ export class GatewayClient {
     return JSON.parse(text) as SessionPermissionResponse
   }
 
-  async sendPrompt(sessionId: string, requestId: string, textValue: string, images: PromptImage[]): Promise<PromptResponse> {
+  async sendPrompt(sessionId: string, requestId: string, textValue: string, images: PromptImage[],
+    clientTimeZone?: string): Promise<PromptResponse> {
     const body: SendPromptRequest = {
       requestId: requestId,
       text: textValue,
-      images: images,
-      clientTimeZone: 'Asia/Shanghai'
+      images: images
+    }
+    // Only send a zone when the device resolved one; the gateway uses its own
+    // configured default otherwise, which is safer than a hardcoded zone.
+    if (clientTimeZone !== undefined && clientTimeZone.length > 0) {
+      body.clientTimeZone = clientTimeZone
     }
     const text: string = await this.request(
       '/v1/sessions/' + encodeURIComponent(sessionId) + '/prompts',

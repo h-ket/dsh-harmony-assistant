@@ -450,6 +450,7 @@ const EXTRA_STRINGS: LocaleTables = {
     "Transient errors only": "一時的なエラーのみ",
     "Use selected models": "選択したモデルを使用",
     "Used for titles and background tasks": "タイトルとバックグラウンドタスクに使用",
+    "Archived workspaces could not be confirmed; the list may include them.": "アーカイブ済みワークスペースを確認できません。一覧に含まれる場合があります。",
   },
   es: {
     " hr ago": " h atrás",
@@ -846,6 +847,7 @@ const EXTRA_STRINGS: LocaleTables = {
     "Transient errors only": "Solo errores transitorios",
     "Use selected models": "Usar modelos seleccionados",
     "Used for titles and background tasks": "Se usa para títulos y tareas en segundo plano",
+    "Archived workspaces could not be confirmed; the list may include them.": "No se pudieron confirmar los espacios de trabajo archivados; la lista puede incluirlos.",
   },
   fr: {
     " hr ago": " h",
@@ -1242,6 +1244,7 @@ const EXTRA_STRINGS: LocaleTables = {
     "Transient errors only": "Erreurs temporaires uniquement",
     "Use selected models": "Utiliser les modèles sélectionnés",
     "Used for titles and background tasks": "Utilisé pour les titres et les tâches en arrière-plan",
+    "Archived workspaces could not be confirmed; the list may include them.": "Impossible de confirmer les espaces de travail archivés ; la liste peut les inclure.",
   },
   de: {
     " hr ago": " Std.",
@@ -1638,6 +1641,7 @@ const EXTRA_STRINGS: LocaleTables = {
     "Transient errors only": "Nur vorübergehende Fehler",
     "Use selected models": "Ausgewählte Modelle verwenden",
     "Used for titles and background tasks": "Wird für Titel und Hintergrundaufgaben verwendet",
+    "Archived workspaces could not be confirmed; the list may include them.": "Archivierte Arbeitsbereiche konnten nicht bestätigt werden; die Liste kann sie enthalten.",
   },
   ru: {
     " hr ago": " ч назад",
@@ -2034,6 +2038,7 @@ const EXTRA_STRINGS: LocaleTables = {
     "Transient errors only": "Только временные ошибки",
     "Use selected models": "Использовать выбранные модели",
     "Used for titles and background tasks": "Используется для заголовков и фоновых задач",
+    "Archived workspaces could not be confirmed; the list may include them.": "Не удалось подтвердить архивные рабочие области; список может их содержать.",
   },
   pt: {
     " hr ago": " h atrás",
@@ -2430,6 +2435,7 @@ const EXTRA_STRINGS: LocaleTables = {
     "Transient errors only": "Apenas erros temporários",
     "Use selected models": "Usar modelos selecionados",
     "Used for titles and background tasks": "Usado para títulos e tarefas em segundo plano",
+    "Archived workspaces could not be confirmed; the list may include them.": "Não foi possível confirmar os espaços de trabalho arquivados; a lista pode incluí-los.",
   }
 }
 

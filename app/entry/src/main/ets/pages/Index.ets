@@ -93,6 +93,10 @@ const SIDEBAR_MIN_WIDTH: number = SIDEBAR_DEFAULT_WIDTH
 const SIDEBAR_MAX_WIDTH: number = 440
 const CHAT_MIN_WIDTH: number = 420
 const PANE_RESIZER_WIDTH: number = 16
+// Shared reading width for settings, sheets and composer content.
+const CONTENT_MAX_WIDTH: number = 620
+// Fallback device label before DSH reports a name; localized at display time.
+const DEFAULT_DEVICE_NAME: string = 'HarmonyOS 设备'
 const PI_AI_SETTINGS_NS: string = 'llm-pi-ai'
 
 @Entry
@@ -103,6 +107,7 @@ struct Index {
   @State pairCode: string = ''
   @State hasToken: boolean = false
   @State online: boolean = false
+  @State archiveStateAvailable: boolean = true
   @State deviceName: string = ''
   @State loading: boolean = false
   @State refreshing: boolean = false
@@ -490,6 +495,17 @@ struct Index {
     this.resizingPane = false
   }
 
+  // Resolve the device IANA time zone for prompt display; empty means "let the
+  // gateway use its configured default" instead of assuming a fixed zone.
+  private deviceTimeZone(): string {
+    try {
+      const zone: string = Intl.DateTimeFormat().resolvedOptions().timeZone
+      return typeof zone === 'string' ? zone : ''
+    } catch (e) {
+      return ''
+    }
+  }
+
   private fs(size: number): string {
     const scale: number = this.followSystem ? 1 : FONT_SCALES[this.fontLevel]
     const value: string = (size * scale).toFixed(1)
@@ -866,8 +882,15 @@ struct Index {
     if (this.modelSecurityError.length > 0) {
       throw new Error(this.modelSecurityError)
     }
-    const body: string = payloadJson.substring(0, payloadJson.length - 1) +
-      ',"v":1,"challenge":' + JSON.stringify(channel.challenge) + '}'
+    // Append the protocol fields without assuming the payload is non-empty.
+    const trimmed: string = payloadJson.trim()
+    if (trimmed.length < 2 || !trimmed.endsWith('}')) {
+      throw new Error(this.t('请求内容无效。', 'The request payload is invalid.'))
+    }
+    const head: string = trimmed.substring(0, trimmed.length - 1)
+    const separator: string = head === '{' ? '' : ','
+    const body: string = head + separator + '"v":1,"challenge":' +
+      JSON.stringify(channel.challenge) + '}'
     return await sealModelPayload(body, channel.publicKeySpki)
   }
 
@@ -1751,7 +1774,7 @@ struct Index {
         }
       }
       this.serverUrl = savedUrl
-      this.deviceName = savedName.length > 0 ? savedName : 'HarmonyOS 设备'
+      this.deviceName = savedName.length > 0 ? savedName : DEFAULT_DEVICE_NAME
       if (savedUrl.length > 0 && savedToken.length > 0) {
         this.client = new GatewayClient(savedUrl, savedToken)
         this.hasToken = true
@@ -1781,6 +1804,7 @@ struct Index {
       this.sessions = data.sessions ? data.sessions : []
       this.archivedSessionIds = data.archivedSessionIds ? data.archivedSessionIds : []
       this.pinnedSessionIds = data.pinnedSessionIds ? data.pinnedSessionIds : []
+      this.archiveStateAvailable = data.archiveStateAvailable !== false
       this.defaultWorkspaceId = data.defaultWorkspaceId ? data.defaultWorkspaceId : ''
       if (data.device && data.device.name) {
         this.deviceName = data.device.name
@@ -3636,7 +3660,7 @@ struct Index {
       })
     }
     try {
-      await client.sendPrompt(this.activeSessionId, requestId, text, payloadImages)
+    await client.sendPrompt(this.activeSessionId, requestId, text, payloadImages, this.deviceTimeZone())
     } catch (e) {
       this.running = false
       this.errorBanner = this.t('发送失败：', 'Send failed: ') + (e as Error).message
@@ -6231,6 +6255,17 @@ struct Index {
           .padding({ left: 16, right: 16, top: 4, bottom: 4 })
       }
 
+      if (!this.archiveStateAvailable && this.online) {
+        Text(this.t('无法确认已归档工作区，列表可能包含已归档项。',
+          'Archived workspaces could not be confirmed; the list may include them.'))
+          .fontSize(this.fs(11))
+          .fontColor(this.pal().warning)
+          .maxLines(2)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .width('100%')
+          .padding({ left: 16, right: 16, top: 4, bottom: 4 })
+      }
+
       if (this.sessionRows(this.collapsedWorkspaceKeys).length > 0) {
         List() {
           if (this.dragReorderEnabled()) {
@@ -6497,7 +6532,7 @@ struct Index {
       }
     }
     .width('100%')
-    .constraintSize({ maxWidth: 620 })
+    .constraintSize({ maxWidth: CONTENT_MAX_WIDTH })
     .alignItems(HorizontalAlign.Start)
   }
 
@@ -6765,7 +6800,7 @@ struct Index {
           .constraintSize({ maxWidth: '86%' })
         }
         .width('100%')
-        .constraintSize({ maxWidth: 620 })
+        .constraintSize({ maxWidth: CONTENT_MAX_WIDTH })
         .justifyContent(FlexAlign.End)
       }
       .width('100%')
@@ -6777,7 +6812,7 @@ struct Index {
         }
         .alignItems(HorizontalAlign.Start)
         .width('100%')
-        .constraintSize({ maxWidth: 620 })
+        .constraintSize({ maxWidth: CONTENT_MAX_WIDTH })
       }
       .width('100%')
       .justifyContent(FlexAlign.Center)
@@ -6795,7 +6830,7 @@ struct Index {
           .fontColor(message.noticeLevel === 'error' ? this.pal().danger :
             (message.noticeLevel === 'warning' ? this.pal().warning : this.pal().textSecondary))
       }
-      .constraintSize({ maxWidth: 620 })
+      .constraintSize({ maxWidth: CONTENT_MAX_WIDTH })
       .padding({ left: 12, right: 12, top: 7, bottom: 7 })
       .backgroundColor(message.noticeLevel === 'error' ? this.pal().dangerSoft :
         (message.noticeLevel === 'warning' ? this.pal().warningSoft : this.pal().surfaceSoft))
@@ -6874,7 +6909,7 @@ struct Index {
       }
       .alignItems(HorizontalAlign.Start)
       .width('100%')
-      .constraintSize({ maxWidth: 620 })
+      .constraintSize({ maxWidth: CONTENT_MAX_WIDTH })
     }
     .width('100%')
     .justifyContent(FlexAlign.Center)
@@ -6912,7 +6947,7 @@ struct Index {
       .padding({ left: 6, right: 6 })
     }
     .width('100%')
-    .constraintSize({ maxWidth: 620 })
+    .constraintSize({ maxWidth: CONTENT_MAX_WIDTH })
     .scrollable(ScrollDirection.Horizontal)
     .scrollBar(BarState.Off)
     .margin({ top: 8 })
@@ -7019,7 +7054,7 @@ struct Index {
         .margin({ top: 4 })
       }
       .width('100%')
-      .constraintSize({ maxWidth: 620 })
+      .constraintSize({ maxWidth: CONTENT_MAX_WIDTH })
       .padding({ left: 14, right: 12, top: 10, bottom: 10 })
       .backgroundColor(this.pal().composer)
       .borderRadius(24)
@@ -7437,7 +7472,7 @@ struct Index {
       }
       .width('100%')
       .height('78%')
-      .constraintSize({ maxWidth: 620 })
+      .constraintSize({ maxWidth: CONTENT_MAX_WIDTH })
       .padding({ left: 18, right: 18, top: 8, bottom: 18 })
       .backgroundColor(this.pal().settingsBg)
       .borderRadius({ topLeft: 26, topRight: 26 })
@@ -7509,7 +7544,7 @@ struct Index {
         .scrollBar(BarState.Off)
       }
       .width('100%')
-      .constraintSize({ maxWidth: 620 })
+      .constraintSize({ maxWidth: CONTENT_MAX_WIDTH })
       .padding({ left: 18, right: 18, top: 18, bottom: 24 })
       .backgroundColor(this.pal().settingsBg)
       .borderRadius({ topLeft: 26, topRight: 26 })
@@ -7551,7 +7586,7 @@ struct Index {
         (this.online ? this.t('在线', 'Online') : this.t('离线', 'Offline'))
     }
     if (kind === 'version') {
-      return '0.6.0-alpha.1'
+    return '0.6.0-alpha.2'
     }
     if (kind === 'models') {
       if (!this.modelsLoaded) {
@@ -7780,7 +7815,7 @@ struct Index {
             .margin({ left: 8 })
         }
         .width('100%')
-        .constraintSize({ maxWidth: 620 })
+        .constraintSize({ maxWidth: CONTENT_MAX_WIDTH })
         .padding({ left: 24, right: 24, top: 4, bottom: 4 })
       }
       if (this.conversationOptionsError.length > 0) {
@@ -7789,7 +7824,7 @@ struct Index {
           .lineHeight(this.fs(18))
           .fontColor(this.pal().danger)
           .width('100%')
-          .constraintSize({ maxWidth: 620 })
+          .constraintSize({ maxWidth: CONTENT_MAX_WIDTH })
           .padding({ left: 24, right: 24, top: 4, bottom: 4 })
       }
       if (this.settingsDefaultsError.length > 0) {
@@ -7798,7 +7833,7 @@ struct Index {
           .lineHeight(this.fs(18))
           .fontColor(this.pal().danger)
           .width('100%')
-          .constraintSize({ maxWidth: 620 })
+          .constraintSize({ maxWidth: CONTENT_MAX_WIDTH })
           .padding({ left: 24, right: 24, top: 4, bottom: 4 })
       }
       if (this.settingsDefaultsPage === 'main') {
@@ -7819,7 +7854,7 @@ struct Index {
         }
         .width('100%')
         .layoutWeight(1)
-        .constraintSize({ maxWidth: 620 })
+        .constraintSize({ maxWidth: CONTENT_MAX_WIDTH })
         .padding({ left: 16, right: 16 })
       }
     }
@@ -7844,7 +7879,7 @@ struct Index {
         .borderRadius(20)
       }
       .width('100%')
-      .constraintSize({ maxWidth: 620 })
+      .constraintSize({ maxWidth: CONTENT_MAX_WIDTH })
       .alignItems(HorizontalAlign.Center)
       .padding({ left: 16, right: 16, top: 4, bottom: 28 })
     }
@@ -7988,7 +8023,7 @@ struct Index {
             .margin({ left: 8 })
         }
         .width('100%')
-        .constraintSize({ maxWidth: 620 })
+        .constraintSize({ maxWidth: CONTENT_MAX_WIDTH })
         .padding({ left: 24, right: 24, top: 4, bottom: 4 })
       }
       if (this.modelsError.length > 0) {
@@ -8005,7 +8040,7 @@ struct Index {
           .fontSize(this.fs(12))
           .fontColor(this.pal().success)
           .width('100%')
-          .constraintSize({ maxWidth: 620 })
+          .constraintSize({ maxWidth: CONTENT_MAX_WIDTH })
           .padding({ left: 24, right: 24, top: 6, bottom: 4 })
       }
       Scroll() {
@@ -8083,7 +8118,7 @@ struct Index {
           }
         }
         .width('100%')
-        .constraintSize({ maxWidth: 620 })
+        .constraintSize({ maxWidth: CONTENT_MAX_WIDTH })
         .alignItems(HorizontalAlign.Center)
         .padding({ left: 16, right: 16, top: 4, bottom: 28 })
       }
@@ -8477,7 +8512,7 @@ struct Index {
           }
         }
         .width('100%')
-        .constraintSize({ maxWidth: 620 })
+        .constraintSize({ maxWidth: CONTENT_MAX_WIDTH })
         .alignItems(HorizontalAlign.Center)
         .padding({ left: 16, right: 16, top: 4, bottom: 24 })
       }
@@ -8504,7 +8539,7 @@ struct Index {
             })
         }
         .width('100%')
-        .constraintSize({ maxWidth: 620 })
+        .constraintSize({ maxWidth: CONTENT_MAX_WIDTH })
         .padding({ left: 16, right: 16, top: 8, bottom: 14 })
       }
     }
@@ -8787,7 +8822,7 @@ struct Index {
           }
         }
         .width('100%')
-        .constraintSize({ maxWidth: 620 })
+        .constraintSize({ maxWidth: CONTENT_MAX_WIDTH })
         .alignItems(HorizontalAlign.Center)
         .padding({ left: 16, right: 16, top: 4, bottom: 24 })
       }
@@ -8811,7 +8846,7 @@ struct Index {
           })
       }
       .width('100%')
-      .constraintSize({ maxWidth: 620 })
+      .constraintSize({ maxWidth: CONTENT_MAX_WIDTH })
       .padding({ left: 16, right: 16, top: 8, bottom: 14 })
     }
     .width('100%')
@@ -9171,7 +9206,7 @@ struct Index {
           }
         }
         .width('100%')
-        .constraintSize({ maxWidth: 620 })
+        .constraintSize({ maxWidth: CONTENT_MAX_WIDTH })
         .alignItems(HorizontalAlign.Center)
         .padding({ left: 16, right: 16, top: 4, bottom: 24 })
       }
@@ -9197,7 +9232,7 @@ struct Index {
           })
       }
       .width('100%')
-      .constraintSize({ maxWidth: 620 })
+      .constraintSize({ maxWidth: CONTENT_MAX_WIDTH })
       .padding({ left: 16, right: 16, top: 8, bottom: 14 })
     }
     .width('100%')
@@ -9254,7 +9289,7 @@ struct Index {
             }, (group: ModelProviderGroup): string => group.id)
         }
         .width('100%')
-        .constraintSize({ maxWidth: 620 })
+        .constraintSize({ maxWidth: CONTENT_MAX_WIDTH })
         .alignItems(HorizontalAlign.Center)
         .padding({ left: 16, right: 16, top: 4, bottom: 24 })
       }
@@ -9425,7 +9460,7 @@ struct Index {
               .margin({ top: 18, bottom: 28 })
           }
           .width('100%')
-          .constraintSize({ maxWidth: 620 })
+          .constraintSize({ maxWidth: CONTENT_MAX_WIDTH })
           .alignItems(HorizontalAlign.Center)
           .padding({ left: 16, right: 16, top: 4 })
         }
@@ -9539,7 +9574,7 @@ struct Index {
             .padding({ left: 2, right: 2, top: 4 })
         }
         .width('100%')
-        .constraintSize({ maxWidth: 620 })
+        .constraintSize({ maxWidth: CONTENT_MAX_WIDTH })
         .alignItems(HorizontalAlign.Center)
         .padding({ left: 20, right: 20, top: 6, bottom: 28 })
       }
@@ -9687,7 +9722,7 @@ struct Index {
               .margin({ top: 18, bottom: 28 })
           }
           .width('100%')
-          .constraintSize({ maxWidth: 620 })
+          .constraintSize({ maxWidth: CONTENT_MAX_WIDTH })
           .alignItems(HorizontalAlign.Center)
           .padding({ left: 16, right: 16, top: 4 })
         }
@@ -9749,7 +9784,7 @@ struct Index {
             'Open the gateway page on your computer, then enter its address and pairing code on the other device. Each device gets its own token and can be removed here independently.')
         }
         .width('100%')
-        .constraintSize({ maxWidth: 620 })
+        .constraintSize({ maxWidth: CONTENT_MAX_WIDTH })
         .alignItems(HorizontalAlign.Center)
         .padding({ left: 16, right: 16, top: 8, bottom: 28 })
       }
@@ -10709,7 +10744,7 @@ struct Index {
 
         }
         .width('100%')
-        .constraintSize({ maxWidth: 620 })
+        .constraintSize({ maxWidth: CONTENT_MAX_WIDTH })
         .padding({ left: 20, right: 20, top: 4 })
       }
       .layoutWeight(1)
@@ -10772,7 +10807,7 @@ struct Index {
           })
       }
       .width('100%')
-      .constraintSize({ maxWidth: 620 })
+      .constraintSize({ maxWidth: CONTENT_MAX_WIDTH })
       .padding({ left: 20, right: 20, top: 20, bottom: 22 })
       .backgroundColor(this.pal().card)
       .borderRadius({ topLeft: 24, topRight: 24 })

@@ -183,6 +183,9 @@ export interface BootstrapResponse {
   sessions?: SessionInfo[]
   archivedSessionIds?: string[]
   pinnedSessionIds?: string[]
+  // False when DSH cannot confirm archived workspaces: lists are returned
+  // unfiltered for that state instead of failing the whole refresh.
+  archiveStateAvailable?: boolean
   error?: ApiError
 }
 
