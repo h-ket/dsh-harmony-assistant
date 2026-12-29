@@ -827,12 +827,18 @@ struct Index {
     }
   }
 
-  private pluginBundlesByOfficial(official: boolean): PluginBundleInfo[] {
+  private pluginBundlesByKind(official: boolean, experimental: boolean): PluginBundleInfo[] {
     const result: PluginBundleInfo[] = []
     for (let i: number = 0; i < this.pluginBundles.length; i++) {
-      if ((this.pluginBundles[i].official === true) === official) {
-        result.push(this.pluginBundles[i])
+      const bundle: PluginBundleInfo = this.pluginBundles[i]
+      const isOfficial: boolean = bundle.official === true
+      if (isOfficial !== official) {
+        continue
       }
+      if (official && (bundle.experimental === true) !== experimental) {
+        continue
+      }
+      result.push(bundle)
     }
     return result
   }
@@ -8431,7 +8437,7 @@ struct Index {
         (this.online ? this.t('在线', 'Online') : this.t('离线', 'Offline'))
     }
     if (kind === 'version') {
-    return '0.7.0-alpha.1'
+    return '0.7.0-alpha.2'
     }
     if (kind === 'models') {
       if (!this.modelsLoaded) {
@@ -8855,16 +8861,16 @@ struct Index {
   }
 
   @Builder
-  PluginBundleSection(official: boolean, labelZh: string, labelEn: string) {
-    if (this.pluginBundlesByOfficial(official).length > 0) {
+  PluginBundleSection(official: boolean, experimental: boolean, labelZh: string, labelEn: string) {
+    if (this.pluginBundlesByKind(official, experimental).length > 0) {
       Column() {
-        Text(this.t(labelZh, labelEn) + ' · ' + this.pluginBundlesByOfficial(official).length)
+        Text(this.t(labelZh, labelEn) + ' · ' + this.pluginBundlesByKind(official, experimental).length)
           .fontSize(this.fs(12))
           .fontWeight(FontWeight.Medium)
           .fontColor(this.pal().textSecondary)
           .width('100%')
           .padding({ left: 4, top: 6, bottom: 8 })
-        ForEach(this.pluginBundlesByOfficial(official), (bundle: PluginBundleInfo) => {
+        ForEach(this.pluginBundlesByKind(official, experimental), (bundle: PluginBundleInfo) => {
           this.PluginBundleRow(bundle)
         }, (bundle: PluginBundleInfo): string => bundle.name)
       }
@@ -8953,8 +8959,9 @@ struct Index {
               .fontColor(this.pal().textSecondary)
               .padding(16)
           }
-          this.PluginBundleSection(true, '官方插件', 'Official plugins')
-          this.PluginBundleSection(false, '社区插件', 'Community plugins')
+          this.PluginBundleSection(true, false, '官方插件', 'Official plugins')
+          this.PluginBundleSection(true, true, '实验性插件', 'Experimental plugins')
+          this.PluginBundleSection(false, false, '社区插件', 'Community plugins')
         }
         .width('100%')
         .constraintSize({ maxWidth: CONTENT_MAX_WIDTH })

@@ -351,6 +351,11 @@ async function setup(options = {}) {
             rows: [{ rowId: 'a' }, { rowId: 'b' }],
           },
           { name: 'dsh-off', version: '0.1.0', enabled: false, installed: true, rows: [] },
+          {
+            name: '@deepseek-ai/dsh-read-aloud-bundle', version: '0.4.0-rc.2', enabled: false,
+            official: true, installed: false, rows: [],
+          },
+          { name: '@deepseek-ai/dsh-base', version: '0.4.0-rc.2', enabled: true, official: false, rows: [] },
         ]
       },
       async setBundleEnabled(name, enabled) {
@@ -1864,14 +1869,17 @@ test('gateway lists plugin bundles and toggles one with sanitized fields', async
 
     const listed = await (await fetch(url(gateway, '/v1/plugins'), { headers: auth })).json()
     assert.equal(listed.ok, true)
-    assert.equal(listed.bundles.length, 2)
+    assert.equal(listed.bundles.length, 3)
     assert.deepEqual(listed.bundles[0], {
-      name: 'dsh-demo', title: '演示插件', description: '演示说明', version: '1.2.3', enabled: true,
-      official: false, installed: true, removable: true, availability: 'profile',
+      name: 'dsh-demo', experimental: false, title: '演示插件', description: '演示说明', version: '1.2.3',
+      enabled: true, official: false, installed: true, removable: true, availability: 'profile',
       readOnlyReason: '', rowCount: 2,
     })
     assert.equal(listed.bundles[0].source, undefined)
     assert.equal(listed.bundles[1].enabled, false)
+    assert.equal(listed.bundles[2].experimental, true)
+    assert.equal(listed.bundles[2].official, true)
+    assert.equal(listed.bundles.some(bundle => bundle.name === '@deepseek-ai/dsh-base'), false)
 
     const toggledResponse = await fetch(url(gateway, '/v1/plugins/bundle'), {
       method: 'POST', headers: auth, body: JSON.stringify({ name: 'dsh-demo', enabled: false }),

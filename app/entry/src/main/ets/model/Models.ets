@@ -677,6 +677,7 @@ export interface ModelDiscoverPayload {
 
 export interface PluginBundleInfo {
   name: string
+  experimental?: boolean
   title?: string
   description?: string
   version?: string

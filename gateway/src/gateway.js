@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, appendFileSync, renameSync, statSync } from 'nod
 import { mkdir, readFile, readdir, realpath } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { StateStore } from './store.js'
 import { ModelSettingsService, ModelSettingsError } from './model-settings.js'
@@ -28,6 +29,44 @@ const PREFERENCE_DEFINITIONS = [
 const LANGUAGE_PREFERENCES = new Set(['zh', 'en', 'ja', 'es', 'fr', 'de', 'ru', 'pt'])
 const APPEARANCE_PREFERENCES = new Set(['system', 'light', 'dark'])
 const PREFERENCE_REQUEST_KEYS = new Set(['language', 'appearance', 'expectedRevision'])
+// Mirrors EXPERIMENTAL_BUNDLES from DSH 0.4.0-rc.2
+// (@deepseek-ai/dsh-official-bundles). The running DSH package is preferred
+// when it can be imported; this set is only the fallback for other hosts.
+const MIRRORED_EXPERIMENTAL_BUNDLES = new Set([
+  '@deepseek-ai/dsh-timeline',
+  '@deepseek-ai/dsh-experimental-terminal-bundle',
+  '@deepseek-ai/dsh-experimental-voice-input-bundle',
+  '@deepseek-ai/dsh-read-aloud-bundle',
+  '@deepseek-ai/dsh-experimental-auto-review',
+  '@deepseek-ai/dsh-experimental-inspector-profile',
+  '@deepseek-ai/dsh-experimental-forge-bundle',
+  '@deepseek-ai/dsh-experimental-tool-worktree',
+  '@deepseek-ai/dsh-experimental-cot-translation-bundle',
+  '@deepseek-ai/dsh-experimental-session-search',
+  '@deepseek-ai/dsh-experimental-session-titles-bundle',
+  '@deepseek-ai/dsh-experimental-badge-skill-bundle',
+  '@deepseek-ai/dsh-experimental-plugin-market-bundle',
+  '@deepseek-ai/dsh-experimental-liveshare',
+  '@deepseek-ai/dsh-session-auto-resume',
+  '@deepseek-ai/dsh-client-ui-connectors',
+  '@deepseek-ai/dsh-client-ui-exec-host',
+  '@deepseek-ai/dsh-office-frame-forwarding-bundle',
+])
+// Mirrors HIDDEN_BUNDLES from DSH 0.4.0-rc.2: built-in bundles the DSH plugin
+// manager does not show on its page. The mobile list omits them as well.
+const MIRRORED_HIDDEN_BUNDLES = new Set([
+  '@deepseek-ai/dsh-base',
+  '@deepseek-ai/dsh-web-app',
+  '@deepseek-ai/dsh-desktop-host',
+  '@deepseek-ai/dsh-headless',
+  '@deepseek-ai/dsh-sdk-app',
+  '@deepseek-ai/dsh-sdk-preset',
+  '@deepseek-ai/dsh-acp-app',
+  '@deepseek-ai/dsh-sdk-minimal',
+  '@deepseek-ai/dsh-cua-mcp',
+  '@deepseek-ai/dsh-experimental-tool-worktree',
+  '@deepseek-ai/dsh-client-ui-exec-host',
+])
 
 class HttpError extends Error {
   constructor(status, code, message) {
@@ -597,11 +636,38 @@ export class HarmonyGateway {
     return ''
   }
 
-  publicPluginBundle(bundle) {
+  async bundleClassification() {
+    if (this.bundleClassificationCache) return this.bundleClassificationCache
+    const candidates = ['@deepseek-ai/dsh-official-bundles']
+    try {
+      if (process.resourcesPath) {
+        candidates.push(pathToFileURL(path.join(process.resourcesPath, 'app.asar', 'dsh',
+          'node_modules', '@deepseek-ai', 'dsh-official-bundles', 'lib', 'index.js')).href)
+      }
+    } catch {}
+    let experimental = MIRRORED_EXPERIMENTAL_BUNDLES
+    let hidden = MIRRORED_HIDDEN_BUNDLES
+    for (const specifier of candidates) {
+      try {
+        const loaded = await import(specifier)
+        if (loaded && loaded.EXPERIMENTAL_BUNDLES instanceof Set) {
+          experimental = loaded.EXPERIMENTAL_BUNDLES
+          if (loaded.HIDDEN_BUNDLES instanceof Set) hidden = loaded.HIDDEN_BUNDLES
+          break
+        }
+      } catch {}
+    }
+    this.bundleClassificationCache = { experimental, hidden }
+    return this.bundleClassificationCache
+  }
+
+  publicPluginBundle(bundle, experimentalBundles) {
     const rows = Array.isArray(bundle?.rows) ? bundle.rows : []
     const meta = bundle?.meta
+    const name = typeof bundle?.name === 'string' ? bundle.name : ''
     return {
-      name: typeof bundle?.name === 'string' ? bundle.name : '',
+      name,
+      experimental: experimentalBundles instanceof Set ? experimentalBundles.has(name) : false,
       title: this.pluginText(meta?.title),
       description: this.pluginText(meta?.description),
       version: typeof bundle?.version === 'string' ? bundle.version : '',
@@ -642,9 +708,12 @@ export class HarmonyGateway {
       } catch (error) {
         throw new HttpError(502, 'plugins/unavailable', '无法读取插件列表')
       }
+      const classification = await this.bundleClassification()
       return this.sendJson(res, 200, {
         ok: true,
-        bundles: (Array.isArray(bundles) ? bundles : []).map(bundle => this.publicPluginBundle(bundle)),
+        bundles: (Array.isArray(bundles) ? bundles : [])
+          .filter(bundle => !classification.hidden.has(bundle?.name))
+          .map(bundle => this.publicPluginBundle(bundle, classification.experimental)),
       })
     }
     if (parts.length === 3 && parts[2] === 'bundle' && method === 'POST') {

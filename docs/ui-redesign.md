@@ -428,3 +428,11 @@
 - 网关新增 `GET /v1/plugins` 与 `POST /v1/plugins/bundle`，仅做插件包列表与启停，
   不暴露安装、移除、更新与配置。详见 [方案](plan-v0.7.0-alpha.1.md) 与
   [验证记录](verification-v0.7.0-alpha.1.md)。
+
+## v0.7.0-alpha.2：区分实验性插件
+
+- 插件管理页按 DSH 的权威分类拆为三组：官方插件、实验性插件、社区插件（均带数量）。
+- 实验性标识来自 DSH `@deepseek-ai/dsh-official-bundles` 的 `EXPERIMENTAL_BUNDLES`：网关优先在
+  运行时读取 DSH 安装包，读不到时回退到与 DSH 0.4.0-rc.2 一致的镜像集合；App 只消费网关返回的
+  `experimental` 字段，不在客户端写规则。
+- 详见 [方案](plan-v0.7.0-alpha.2.md) 与 [验证记录](verification-v0.7.0-alpha.2.md)。
