@@ -410,3 +410,11 @@
   工作区展开/收起用 `animateTo` 220ms 过渡。
 - **帮助图标**：设置页“帮助与引导”改为问号圆圈（`sys.symbol.questionmark_circle`）。
 - 详见 [方案](plan-v0.6.0-alpha.8.md) 与 [验证记录](verification-v0.6.0-alpha.8.md)。
+
+## v0.6.0-alpha.9：新对话默认全部弹窗化、无圆圈问号
+
+- 设置“新对话默认”的默认工作区、默认预设模式、默认权限与默认模型统一使用紧凑弹窗：
+  前三个各自绑定 `bindPopup`（宽 300vp、圆角 16、无箭头、无背景模糊、同一短过渡），列表复用
+  `OptionsChoiceRow('defaults')`，选中后保存并关闭弹窗；同时加入重复点击入口不重开的保护。
+- 帮助与引导图标不再使用带圈问号符号，改为 20vp 的纯文本“?”。
+- 详见 [方案](plan-v0.6.0-alpha.9.md) 与 [验证记录](verification-v0.6.0-alpha.9.md)。

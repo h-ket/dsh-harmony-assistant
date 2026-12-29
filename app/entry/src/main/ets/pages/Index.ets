@@ -223,6 +223,8 @@ struct Index {
   @State settingsModelPopupVisible: boolean = false
   @State settingsModelPopupPage: string = 'main'
   @State auxModelPopupVisible: boolean = false
+  @State settingsChoicePopupVisible: boolean = false
+  @State settingsChoicePopupKind: string = ''
   @State sidebarDragNonce: number = 0
   @State editingWorkspaceId: string = ''
   @State editingWorkspaceTitleDraft: string = ''
@@ -347,6 +349,7 @@ struct Index {
   private chatOptionPendingPage: string = ''
   private chatOptionAnchorTapKind: string = ''
   private appearanceAnchorTapWhileOpen: boolean = false
+  private settingsChoiceAnchorTapKind: string = ''
   private languageRevision: number = 0
   private appearanceRevision: number = 0
   private legacyLanguage: string = 'system'
@@ -2847,7 +2850,13 @@ struct Index {
         this.defaultPermissionChoice = value
         this.newChatPermission = value
       }
-      this.settingsDefaultsPage = 'main'
+      if (this.settingsChoicePopupVisible) {
+        this.settingsChoicePopupVisible = false
+        this.settingsChoicePopupKind = ''
+        this.settingsChoiceAnchorTapKind = ''
+      } else {
+        this.settingsDefaultsPage = 'main'
+      }
     } catch (e) {
       this.settingsDefaultsError = this.t('无法保存默认设置：', 'Could not save defaults: ') +
         (e as Error).message
@@ -4229,9 +4238,6 @@ struct Index {
     }
     if (name === 'settings') {
       return $r('sys.symbol.gearshape')
-    }
-    if (name === 'help') {
-      return $r('sys.symbol.questionmark_circle')
     }
     if (name === 'user') {
       return $r('sys.symbol.person')
@@ -7558,6 +7564,154 @@ struct Index {
   }
 
   @Builder
+  SettingsDefaultsChoiceRow(kind: string, iconName: string, labelZh: string, labelEn: string) {
+    Row() {
+      this.AppIcon(iconName, 20, 'primary')
+      Text(this.t(labelZh, labelEn))
+        .fontSize(this.fs(16))
+        .fontColor(this.pal().text)
+        .margin({ left: 9 })
+      Blank()
+      Text(this.settingValue(kind))
+        .fontSize(this.fs(13))
+        .fontColor(this.pal().textSecondary)
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .constraintSize({ maxWidth: '55%' })
+        .textAlign(TextAlign.End)
+      Stack({ alignContent: Alignment.Center }) {
+        this.AppIcon('chevron_right', 15, 'muted')
+      }
+      .margin({ left: 7 })
+    }
+    .width('100%')
+    .padding({ left: 16, right: 12, top: 14, bottom: 14 })
+    .onTouch((event: TouchEvent) => {
+      if (event.type === TouchType.Down) {
+        this.settingsChoiceAnchorTapKind = this.settingsChoicePopupVisible &&
+          this.settingsChoicePopupKind === kind ? kind : ''
+      }
+    })
+    .onClick(() => {
+      const suppressReopen: boolean = this.settingsChoiceAnchorTapKind === kind
+      this.settingsChoiceAnchorTapKind = ''
+      this.settingsDefaultsError = ''
+      this.settingsDefaultsBusy = false
+      if (suppressReopen) {
+        if (this.settingsChoicePopupVisible && this.settingsChoicePopupKind === kind) {
+          this.settingsChoicePopupVisible = false
+          this.settingsChoicePopupKind = ''
+        }
+        return
+      }
+      this.settingsChoicePopupKind = kind
+      this.settingsChoicePopupVisible = true
+    })
+    .bindPopup(this.settingsChoicePopupVisible && this.settingsChoicePopupKind === kind, {
+      builder: this.SettingsDefaultsPopup,
+      placement: Placement.BottomRight,
+      enableArrow: false,
+      autoCancel: true,
+      popupColor: this.pal().card,
+      radius: 16,
+      width: 300,
+      backgroundBlurStyle: BlurStyle.NONE,
+      transition: this.rowMenuTransition(),
+      onStateChange: (event: PopupStateChangeParam) => {
+        if (!event.isVisible && this.settingsChoicePopupKind === kind) {
+          this.settingsChoicePopupVisible = false
+          this.settingsChoicePopupKind = ''
+        }
+      }
+    })
+  }
+
+  @Builder
+  SettingsDefaultsPopup() {
+    Column() {
+      if (this.settingsDefaultsError.length > 0) {
+        Text(this.settingsDefaultsError)
+          .fontSize(this.fs(12))
+          .lineHeight(this.fs(18))
+          .fontColor(this.pal().danger)
+          .width('100%')
+          .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+      }
+      if (this.settingsChoicePopupKind === 'defaultWorkspace') {
+        Scroll() {
+          Column() {
+            if (this.workspaces.length === 0) {
+              Text(this.t('没有可用的工作区', 'No workspaces are available.'))
+                .fontSize(this.fs(13))
+                .fontColor(this.pal().textSecondary)
+                .padding(16)
+            }
+            ForEach(this.workspaces, (workspace: WorkspaceInfo) => {
+              this.OptionsChoiceRow('workspace', workspace.id, workspace.title, workspace.path,
+                this.optionValueSelected('workspace', workspace.id, 'defaults'), true, 'defaults')
+            }, (workspace: WorkspaceInfo): string => workspace.id)
+          }
+          .width('100%')
+          .padding({ left: 6, right: 6, top: 2 })
+        }
+        .width('100%')
+        .constraintSize({ maxHeight: 380 })
+        .align(Alignment.Top)
+        .scrollBar(BarState.Off)
+      } else if (this.settingsChoicePopupKind === 'defaultPreset') {
+        Scroll() {
+          Column() {
+            if (this.presetItems().length === 0) {
+              Text(this.t('当前 DSH 没有可用的预设模式', 'No preset modes are available in DSH right now.'))
+                .fontSize(this.fs(13))
+                .fontColor(this.pal().textSecondary)
+                .padding(16)
+            }
+            ForEach(this.presetItems(), (preset: AgentPresetOption) => {
+              this.OptionsChoiceRow('preset', preset.id, preset.name, this.presetOptionDetail(preset),
+                this.optionValueSelected('preset', preset.id, 'defaults'), preset.available !== false, 'defaults')
+            }, (preset: AgentPresetOption): string => preset.id)
+          }
+          .width('100%')
+          .padding({ left: 6, right: 6, top: 2 })
+        }
+        .width('100%')
+        .constraintSize({ maxHeight: 380 })
+        .align(Alignment.Top)
+        .scrollBar(BarState.Off)
+      } else if (this.settingsChoicePopupKind === 'defaultPermission') {
+        Scroll() {
+          Column() {
+            ForEach(this.permissionOptions(), (option: PermissionOption) => {
+              this.OptionsChoiceRow('permission', option.value, this.permissionDisplayName(option.value),
+                option.description !== undefined ? option.description : '',
+                this.optionValueSelected('permission', option.value, 'defaults'), true, 'defaults')
+            }, (option: PermissionOption): string => option.value)
+            Text(this.t('权限由电脑上的 DSH 执行；“完全访问”会跳过审批，请谨慎选择。',
+              'Permissions are enforced by DSH on your computer. "Full access" skips approvals; choose it carefully.'))
+              .fontSize(this.fs(12))
+              .lineHeight(this.fs(18))
+              .fontColor(this.pal().textMuted)
+              .width('100%')
+              .padding({ left: 6, right: 6, top: 4, bottom: 2 })
+          }
+          .width('100%')
+          .padding({ left: 6, right: 6, top: 2 })
+        }
+        .width('100%')
+        .constraintSize({ maxHeight: 380 })
+        .align(Alignment.Top)
+        .scrollBar(BarState.Off)
+      }
+    }
+    .width('100%')
+    .padding({ top: 6, bottom: 6 })
+    .backgroundColor(this.pal().card)
+    .borderRadius(16)
+    .shadow({ radius: 28, color: this.pal().floatingShadow, offsetY: 10 })
+  }
+
+  @Builder
   DefaultModelSettingRow() {
     Row() {
       this.AppIcon('think', 20, 'primary')
@@ -7580,10 +7734,17 @@ struct Index {
     }
     .width('100%')
     .padding({ left: 16, right: 12, top: 14, bottom: 14 })
+    .onTouch((event: TouchEvent) => {
+      if (event.type === TouchType.Down) {
+        this.settingsChoiceAnchorTapKind = this.settingsModelPopupVisible ? 'defaultModel' : ''
+      }
+    })
     .onClick(() => {
+      const suppressReopen: boolean = this.settingsChoiceAnchorTapKind === 'defaultModel'
+      this.settingsChoiceAnchorTapKind = ''
       this.settingsDefaultsError = ''
       this.settingsModelPopupPage = 'main'
-      this.settingsModelPopupVisible = !this.settingsModelPopupVisible
+      this.settingsModelPopupVisible = suppressReopen ? false : true
     })
     .bindPopup(this.settingsModelPopupVisible, {
       builder: this.SettingsModelPopup,
@@ -8146,7 +8307,7 @@ struct Index {
         (this.online ? this.t('在线', 'Online') : this.t('离线', 'Offline'))
     }
     if (kind === 'version') {
-    return '0.6.0-alpha.8'
+    return '0.6.0-alpha.9'
     }
     if (kind === 'models') {
       if (!this.modelsLoaded) {
@@ -8167,6 +8328,14 @@ struct Index {
         } else {
           this.AppIcon('moon', 20, 'primary')
         }
+      } else if (kind === 'help') {
+        Text('?')
+          .fontSize(this.fs(20))
+          .fontWeight(FontWeight.Medium)
+          .fontColor(this.pal().icon)
+          .width(20)
+          .height(24)
+          .textAlign(TextAlign.Center)
       } else {
         this.AppIcon(iconName, 20, danger ? 'danger' : 'primary')
       }
@@ -8439,9 +8608,9 @@ struct Index {
     Scroll() {
       Column() {
         Column() {
-          this.SettingRow('folder', '默认工作区', 'Default workspace', 'defaultWorkspace', false, false)
-          this.SettingRow('workspace', '默认预设模式', 'Default preset mode', 'defaultPreset', false, false)
-          this.SettingRow('lock', '默认权限', 'Default permission', 'defaultPermission', false, false)
+          this.SettingsDefaultsChoiceRow('defaultWorkspace', 'folder', '默认工作区', 'Default workspace')
+          this.SettingsDefaultsChoiceRow('defaultPreset', 'workspace', '默认预设模式', 'Default preset mode')
+          this.SettingsDefaultsChoiceRow('defaultPermission', 'lock', '默认权限', 'Default permission')
           this.DefaultModelSettingRow()
         }
         .width('100%')
