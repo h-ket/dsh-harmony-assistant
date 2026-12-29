@@ -436,3 +436,9 @@
   运行时读取 DSH 安装包，读不到时回退到与 DSH 0.4.0-rc.2 一致的镜像集合；App 只消费网关返回的
   `experimental` 字段，不在客户端写规则。
 - 详见 [方案](plan-v0.7.0-alpha.2.md) 与 [验证记录](verification-v0.7.0-alpha.2.md)。
+
+## v0.7.0-alpha.3：App 改名 DSHA
+
+- 应用显示名 `app_name` 与入口标签 `EntryAbility_label` 由 `DSH` 改为 `DSHA`；
+  模块说明同步为“DSHA 鸿蒙原生助手”。桌面端 DSH 服务、界面内“DSH · 电脑在线”等状态文案
+  保持不变（指向电脑上的 DSH 服务，而非 App 名称）。

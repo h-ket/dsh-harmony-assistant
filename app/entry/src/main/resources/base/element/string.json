@@ -1,8 +1,8 @@
 {
   "string": [
-    { "name": "module_desc", "value": "DSH 鸿蒙原生助手" },
+    { "name": "module_desc", "value": "DSHA 鸿蒙原生助手" },
     { "name": "EntryAbility_desc", "value": "连接电脑上的 DeepSeek Harness" },
-    { "name": "EntryAbility_label", "value": "DSH" },
+    { "name": "EntryAbility_label", "value": "DSHA" },
     { "name": "internet_reason", "value": "连接同一局域网内的电脑 DSH 网关" }
   ]
 }

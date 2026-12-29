@@ -8437,7 +8437,7 @@ struct Index {
         (this.online ? this.t('在线', 'Online') : this.t('离线', 'Offline'))
     }
     if (kind === 'version') {
-    return '0.7.0-alpha.2'
+    return '0.7.0-alpha.3'
     }
     if (kind === 'models') {
       if (!this.modelsLoaded) {

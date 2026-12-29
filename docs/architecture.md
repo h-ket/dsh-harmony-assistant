@@ -56,7 +56,7 @@ DSH Runtime：模型、工具、技能、MCP、内置/插件会话、审批
 ## 手机侧：原生 App
 
 - 单模块 ArkTS Stage 工程 `app/entry`，bundleName 暂定
-  `com.dshharmonyassistant.app`，显示名 `DSH`。
+  `com.dshharmonyassistant.app`，显示名 `DSHA`。
 - 页面：首次配对/连接页、宽屏侧栏 + 对话区（窄屏抽屉）、全屏设置（多设备、新对话默认、
   Language / Appearance / App icon / Font size、关于、帮助与引导）和视图选项、
   对话选项、编辑工作区、文件夹浏览等弹层。
