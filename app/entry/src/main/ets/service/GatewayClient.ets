@@ -72,6 +72,7 @@ interface SendPromptRequest {
   requestId: string
   text: string
   images: PromptImage[]
+  mode?: string
   clientTimeZone?: string
 }
 
@@ -242,11 +243,14 @@ export class GatewayClient {
   }
 
   async sendPrompt(sessionId: string, requestId: string, textValue: string, images: PromptImage[],
-    clientTimeZone?: string): Promise<PromptResponse> {
+    clientTimeZone?: string, mode?: string): Promise<PromptResponse> {
     const body: SendPromptRequest = {
       requestId: requestId,
       text: textValue,
       images: images
+    }
+    if (mode === 'queue' || mode === 'steer') {
+      body.mode = mode
     }
     // Only send a zone when the device resolved one; the gateway uses its own
     // configured default otherwise, which is safer than a hardcoded zone.

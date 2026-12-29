@@ -2020,11 +2020,12 @@ export class HarmonyGateway {
     const requestId = typeof body.requestId === 'string' && body.requestId
       ? body.requestId.slice(0, 120)
       : randomUUID()
+    const mode = body.mode === 'steer' ? 'steer' : 'queue'
     try {
       await this.ctx.sessionController.prompt({
         requestId,
         sessionId,
-        mode: body.mode === 'steer' ? 'steer' : 'queue',
+        mode,
         content,
         clientTimeZone: typeof body.clientTimeZone === 'string' && body.clientTimeZone
           ? body.clientTimeZone
@@ -2033,7 +2034,7 @@ export class HarmonyGateway {
     } catch (error) {
       throw new HttpError(400, error?.code || 'session/prompt-failed', error?.message || '发送失败')
     }
-    return this.sendJson(res, 200, { ok: true, accepted: true, requestId })
+    return this.sendJson(res, 200, { ok: true, accepted: true, requestId, mode })
   }
 
   async handleStream(req, res, sessionId) {

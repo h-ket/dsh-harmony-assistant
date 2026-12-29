@@ -20,7 +20,7 @@
 [v0.2.0-alpha.1](verification-v0.2.0-alpha.1.md) 与
 [v0.1.0](verification-v0.1.0.md)。
 
-当前 App 为 `0.7.0-alpha.6`，配套网关为 `0.7.0-alpha.6`。DSH 0.4 的适配过程与实测记录见
+当前 App 为 `0.7.0-alpha.7`，配套网关为 `0.7.0-alpha.7`。DSH 0.4 的适配过程与实测记录见
 [gateway-dsh-0.4.md](../gateway/docs/gateway-dsh-0.4.md)，v0.5 的图形化目录选择、工作区
 编辑、对话选项和图标验证见 [v0.5.0-alpha.1 验证记录](verification-v0.5.0-alpha.1.md)；
 输入区与默认设置调整见 [v0.5.0-alpha.2 验证记录](verification-v0.5.0-alpha.2.md)；
@@ -139,3 +139,4 @@ hdc -t <设备序列号> shell aa start -a EntryAbility -b com.dshharmonyassista
 自动审查状态显示与语音输入网关接口见 [v0.7.0-alpha.4 验证记录](verification-v0.7.0-alpha.4.md)；
 移动端审批与归档管理器失效域缓存恢复见 [v0.7.0-alpha.5 验证记录](verification-v0.7.0-alpha.5.md)；
 审批卡片移入对话流见 [v0.7.0-alpha.6 验证记录](verification-v0.7.0-alpha.6.md)。
+运行中排队发送与插话发送见 [v0.7.0-alpha.7 验证记录](verification-v0.7.0-alpha.7.md)。

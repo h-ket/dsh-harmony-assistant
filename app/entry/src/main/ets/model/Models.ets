@@ -310,6 +310,7 @@ export interface PromptResponse {
   ok?: boolean
   accepted?: boolean
   requestId?: string
+  mode?: string
   error?: ApiError
 }
 
@@ -392,6 +393,8 @@ export interface ChatViewItem {
   time: number
   local: boolean
   requestId: string
+  // Set only for optimistic sends while DSH is running: 'queue' or 'steer'.
+  localDelivery: string
   imageUris: string[]
   imageCount: number
   toolName: string
@@ -412,6 +415,7 @@ export function toChatViewItem(item: StreamItem): ChatViewItem {
     time: item.updatedAt ? item.updatedAt : (item.time ? item.time : 0),
     local: false,
     requestId: item.requestId ? item.requestId : '',
+    localDelivery: '',
     imageUris: uris,
     imageCount: count,
     toolName: item.name ? item.name : '',

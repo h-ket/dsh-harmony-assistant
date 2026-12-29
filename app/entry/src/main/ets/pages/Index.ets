@@ -4002,9 +4002,14 @@ struct Index {
     }, 40)
   }
 
-  private async sendMessage(): Promise<void> {
+  private async sendMessage(delivery: string = 'queue'): Promise<void> {
     const text: string = this.inputText.trim()
-    if ((text.length === 0 && this.pendingImages.length === 0) || this.running || this.loading) {
+    if ((text.length === 0 && this.pendingImages.length === 0) || this.loading) {
+      return
+    }
+    const alreadyRunning: boolean = this.running
+    const mode: string = alreadyRunning && delivery === 'steer' ? 'steer' : 'queue'
+    if (alreadyRunning && this.activeSessionId.length === 0) {
       return
     }
     // On the tablet's windowing mode the IME can pan/resize the page while
@@ -4019,7 +4024,7 @@ struct Index {
     if (client === null) {
       return
     }
-    if (this.currentPage !== 'chat') {
+    if (!alreadyRunning && this.currentPage !== 'chat') {
       if (this.activeSessionId.length > 0) {
         this.newChat()
       } else {
@@ -4029,32 +4034,34 @@ struct Index {
     }
     this.errorBanner = ''
     this.loading = true
-    try {
-      if (this.activeSessionId.length === 0) {
-        let workspaceId: string = this.newChatWorkspaceId
-        if (workspaceId.length === 0) {
-          workspaceId = this.activeWorkspaceId
+    if (!alreadyRunning) {
+      try {
+        if (this.activeSessionId.length === 0) {
+          let workspaceId: string = this.newChatWorkspaceId
+          if (workspaceId.length === 0) {
+            workspaceId = this.activeWorkspaceId
+          }
+          if (workspaceId.length === 0) {
+            workspaceId = this.preferredWorkspaceId()
+          }
+          const selection: ModelSelection = this.makeModelSelection(this.newChatModelProvider,
+            this.newChatModelId, this.newChatReasoningEffort)
+          const created: SessionCreateResponse = await client.createSession(workspaceId, this.newChatPresetId,
+            selection, this.newChatPermission)
+          if (!created.session) {
+            throw new Error(this.t('电脑没有返回新会话', 'The computer did not return the new session'))
+          }
+          this.activeSessionId = created.session.id
+          this.activeWorkspaceId = created.session.workspaceId
+          this.activeSessionTitle = created.session.title
+          this.sessions = [created.session].concat(this.sessions)
+          this.startStream(this.activeSessionId)
         }
-        if (workspaceId.length === 0) {
-          workspaceId = this.preferredWorkspaceId()
-        }
-        const selection: ModelSelection = this.makeModelSelection(this.newChatModelProvider,
-          this.newChatModelId, this.newChatReasoningEffort)
-        const created: SessionCreateResponse = await client.createSession(workspaceId, this.newChatPresetId,
-          selection, this.newChatPermission)
-        if (!created.session) {
-          throw new Error(this.t('电脑没有返回新会话', 'The computer did not return the new session'))
-        }
-        this.activeSessionId = created.session.id
-        this.activeWorkspaceId = created.session.workspaceId
-        this.activeSessionTitle = created.session.title
-        this.sessions = [created.session].concat(this.sessions)
-        this.startStream(this.activeSessionId)
+      } catch (e) {
+        this.errorBanner = this.t('无法创建对话：', 'Could not create the conversation: ') + (e as Error).message
+        this.loading = false
+        return
       }
-    } catch (e) {
-      this.errorBanner = this.t('无法创建对话：', 'Could not create the conversation: ') + (e as Error).message
-      this.loading = false
-      return
     }
     this.loading = false
 
@@ -4068,6 +4075,7 @@ struct Index {
       time: Date.now(),
       local: true,
       requestId: requestId,
+      localDelivery: alreadyRunning ? mode : '',
       imageUris: imageUris,
       imageCount: images.length,
       toolName: '',
@@ -4082,8 +4090,10 @@ struct Index {
     this.messages = this.messages.concat([localMessage])
     this.inputText = ''
     this.pendingImages = []
-    this.running = true
-    this.scrollToBottom()
+    if (!alreadyRunning) {
+      this.running = true
+    }
+    this.scrollToBottom(alreadyRunning)
 
     const payloadImages: PromptImage[] = []
     for (let i: number = 0; i < images.length; i++) {
@@ -4094,9 +4104,11 @@ struct Index {
       })
     }
     try {
-    await client.sendPrompt(this.activeSessionId, requestId, text, payloadImages, this.deviceTimeZone())
+      await client.sendPrompt(this.activeSessionId, requestId, text, payloadImages, this.deviceTimeZone(), mode)
     } catch (e) {
-      this.running = false
+      if (!alreadyRunning) {
+        this.running = false
+      }
       this.errorBanner = this.t('发送失败：', 'Send failed: ') + (e as Error).message
       let restored: ChatViewItem[] = []
       for (let i: number = 0; i < this.messages.length; i++) {
@@ -4105,8 +4117,12 @@ struct Index {
         }
       }
       this.messages = restored
-      this.inputText = text
-      this.pendingImages = images
+      if (this.inputText.length === 0) {
+        this.inputText = text
+      }
+      if (this.pendingImages.length === 0) {
+        this.pendingImages = images
+      }
       this.localRequestImages.delete(requestId)
     }
   }
@@ -4442,8 +4458,37 @@ struct Index {
       message.noticeLevel + ':' + message.imageCount
   }
 
+  private hasDraft(): boolean {
+    return this.inputText.trim().length > 0 || this.pendingImages.length > 0
+  }
+
   private canSend(): boolean {
-    return !this.running && (this.inputText.trim().length > 0 || this.pendingImages.length > 0)
+    return !this.running && this.hasDraft()
+  }
+
+  private chooseRunningSendMode(): void {
+    if (!this.running || !this.hasDraft() || this.loading) {
+      return
+    }
+    AlertDialog.show({
+      title: this.t('DSH 正在回答，如何发送？', 'DSH is answering. How should this be sent?'),
+      message: this.t('排队发送：等当前回答结束后再发送。\n插话发送：把这条消息加入当前回答，让 DSH 调整后续处理。',
+        'Queue: send after the current answer finishes.\nSteer: add this message to the running turn so DSH can adjust what it does next.'),
+      autoCancel: true,
+      alignment: DialogAlignment.Center,
+      primaryButton: {
+        value: this.t('排队发送', 'Queue'),
+        action: () => {
+          this.sendMessage('queue')
+        }
+      },
+      secondaryButton: {
+        value: this.t('插话发送', 'Steer'),
+        action: () => {
+          this.sendMessage('steer')
+        }
+      }
+    })
   }
 
   private iconRes(name: string): Resource {
@@ -7323,6 +7368,15 @@ struct Index {
                 .fontColor(this.pal().bubbleUserText)
                 .copyOption(CopyOptions.LocalDevice)
             }
+            if (message.local && message.localDelivery.length > 0) {
+              Text(message.localDelivery === 'steer' ?
+                this.t('插话请求已发送', 'Steer sent') :
+                this.t('排队中，等待当前回答结束', 'Queued until the current answer finishes'))
+                .fontSize(this.fs(12))
+                .fontColor(this.pal().bubbleUserText)
+                .opacity(0.7)
+                .margin({ top: 4 })
+            }
           }
           .alignItems(HorizontalAlign.Start)
           .padding({ left: 14, right: 14, top: 10, bottom: 10 })
@@ -7562,14 +7616,26 @@ struct Index {
             .borderRadius(18)
             .border({ width: 1, color: this.pal().border })
             .onClick(() => {
-              if (!this.running) {
-                this.pickImages()
-              }
+              this.pickImages()
             })
           this.OptionEntry('permission', 16)
           Blank()
           this.OptionEntry('model', 16)
           if (this.running) {
+            if (this.hasDraft()) {
+              Stack({ alignContent: Alignment.Center }) {
+                this.AppIcon('send', 20, 'primary')
+              }
+              .width(38)
+              .height(38)
+              .backgroundColor(this.pal().surfaceSoft)
+              .borderRadius(19)
+              .border({ width: 1, color: this.pal().border })
+              .margin({ left: 2 })
+              .onClick(() => {
+                this.chooseRunningSendMode()
+              })
+            }
             Stack({ alignContent: Alignment.Center }) {
               this.AppIcon('stop', 14, 'onAccent')
             }
@@ -8586,7 +8652,7 @@ struct Index {
         (this.online ? this.t('在线', 'Online') : this.t('离线', 'Offline'))
     }
     if (kind === 'version') {
-    return '0.7.0-alpha.6'
+    return '0.7.0-alpha.7'
     }
     if (kind === 'models') {
       if (!this.modelsLoaded) {

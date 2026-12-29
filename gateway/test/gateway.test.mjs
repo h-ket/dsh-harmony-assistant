@@ -494,6 +494,17 @@ test('gateway pairs, lists, creates, prompts, cancels and streams', async () => 
     assert.equal(calls.prompt[0].requestId, 'req-9')
     assert.equal(calls.prompt[0].content[0].type, 'image')
     assert.equal(calls.prompt[0].content[1].text, '请讲解')
+    assert.equal(calls.prompt[0].mode, 'queue')
+    assert.equal((await promptResponse.json()).mode, 'queue')
+
+    const steerResponse = await fetch(url(gateway, '/v1/sessions/session-created/prompts'), {
+      method: 'POST', headers: auth,
+      body: JSON.stringify({ requestId: 'req-10', text: '先停一下，换个方向', mode: 'steer' }),
+    })
+    assert.equal(steerResponse.status, 200)
+    assert.equal(calls.prompt.length, 2)
+    assert.equal(calls.prompt[1].mode, 'steer')
+    assert.equal((await steerResponse.json()).mode, 'steer')
 
     const cancel = await (await fetch(url(gateway, '/v1/sessions/session-created/cancel'), { method: 'POST', headers: auth })).json()
     assert.equal(cancel.accepted, true)

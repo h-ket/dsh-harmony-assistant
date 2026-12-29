@@ -363,8 +363,10 @@ no-op。DSH 0.4 起工作区可以同名（`workspace/name-conflict` 已移除�
 
 - `text` 与 `images` 至少一项非空；最多 8 张图片，类型支持 png/jpeg/webp/gif。
 - `requestId` 用于把 App 的本地乐观消息与 DSH 持久化消息关联。
+- `mode` 可选 `queue`（默认）或 `steer`：`queue` 在当前回答结束后发送，`steer` 把消息加入
+  当前回答、在当前步骤结束后处理；其他值按 `queue` 处理。
 - 已归档会话只读；网关在送入 DSH 前返回 409 `sessions/archived-readonly`，需先取消归档。
-- 响应：`{ "ok": true, "accepted": true, "requestId": "req-..." }`。
+- 响应：`{ "ok": true, "accepted": true, "requestId": "req-...", "mode": "queue" }`。
 
 ### `POST /v1/sessions/:id/cancel`
 
