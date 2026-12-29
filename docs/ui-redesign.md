@@ -332,3 +332,12 @@
 - **设置与模型页**：设置页分组行“模型与提供商”更名为“模型”；模型页给 DeepSeek
   Account 也显示右侧小箭头并修正账号图标为 `user`；添加模型提供商行合入提供商卡片
   末尾，图标由 `plus_circle` 改为无圆圈的 `plus`，去掉独立“添加”标题与卡片。
+
+## v0.6.0-alpha.5：弹窗圆角白边与弹出闪烁
+
+- **白边根因与修复**：`bindPopup` 自定义弹窗默认启用 `COMPONENT_ULTRA_THICK`
+  背景模糊材质，深色模式下圆角抗锯齿边缘会露出一圈浅灰亮边；两个行菜单弹窗改为
+  `backgroundBlurStyle: BlurStyle.NONE`，保留 `popupColor: card` 与 `radius: 18`。
+- **短过渡动画**：新增 `rowMenuTransition()`，弹出时 130ms 透明度 + 0.96→1 轻微
+  缩放（`Curve.EaseOut`），退出时 90ms 淡出（`Curve.EaseIn`），作用于工作区与对话
+  两个行菜单的 `bindPopup` `transition` 字段，避免弹出瞬间闪烁。

@@ -5976,6 +5976,17 @@ struct Index {
     })
   }
 
+  // Short fade/scale transition for row menus so opening and closing do not
+  // visibly flicker; the popup backdrop blur is disabled so dark-theme rounded
+  // corners have no light fringe.
+  private rowMenuTransition(): TransitionEffect {
+    return TransitionEffect.asymmetric(
+      TransitionEffect.OPACITY.combine(TransitionEffect.scale({ x: 0.96, y: 0.96 }))
+        .animation({ duration: 130, curve: Curve.EaseOut }),
+      TransitionEffect.OPACITY.animation({ duration: 90, curve: Curve.EaseIn })
+    )
+  }
+
   @Builder
   RowActionMenu() {
     Column() {
@@ -6041,6 +6052,8 @@ struct Index {
           popupColor: this.pal().card,
           radius: 18,
           width: 224,
+          backgroundBlurStyle: BlurStyle.NONE,
+          transition: this.rowMenuTransition(),
           onStateChange: (event: PopupStateChangeParam) => {
             if (this.rowMenuKey === row.key && !event.isVisible) {
               this.rowMenuKey = ''
@@ -6175,6 +6188,8 @@ struct Index {
         popupColor: this.pal().card,
         radius: 18,
         width: 224,
+        backgroundBlurStyle: BlurStyle.NONE,
+        transition: this.rowMenuTransition(),
         onStateChange: (event: PopupStateChangeParam) => {
           if (this.rowMenuKey === row.key && !event.isVisible) {
             this.rowMenuKey = ''
@@ -7673,7 +7688,7 @@ struct Index {
         (this.online ? this.t('在线', 'Online') : this.t('离线', 'Offline'))
     }
     if (kind === 'version') {
-    return '0.6.0-alpha.4'
+    return '0.6.0-alpha.5'
     }
     if (kind === 'models') {
       if (!this.modelsLoaded) {

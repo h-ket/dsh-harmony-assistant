@@ -3,7 +3,7 @@
 DSH 的 HarmonyOS 原生助手。电脑上的 DeepSeek Harness 负责模型、工具、工作区和会话，
 手机与平板通过局域网里的窄网关接入，延续 C 端聊天 App 的使用方式。
 
-当前 App 是 **v0.6.0-alpha.4**，配套网关是 **v0.6.0-alpha.3**（DSH `0.4.0-rc.1`）：在 v0.1.0 的局域网配对、共享会话、文字/图片对话、
+当前 App 是 **v0.6.0-alpha.5**，配套网关是 **v0.6.0-alpha.3**（DSH `0.4.0-rc.1`）：在 v0.1.0 的局域网配对、共享会话、文字/图片对话、
 流式回答、新对话与停止生成之上，语言与外观沿用 DSH 的共享偏好；本版把多选升级为
 编辑模式，加入与 DSH 两端同步的会话/工作区管理、文件夹式工作区、按 DSH 样式重做的
 原生 Markdown 渲染，并让工作区真正成为可逐级展开/收起的文件夹。v0.5 增加图形化文件夹
@@ -21,7 +21,8 @@ DSH 的 HarmonyOS 原生助手。电脑上的 DeepSeek Harness 负责模型、�
   加固了模型通道公钥校验、管理页 CSRF 与写入归档守卫；alpha.4 细化侧栏与模型页：
   添加工作区图标移到视图选项与编辑模式之间，长按菜单去掉箭头、改用目标行灰色圆角
   背景与柔和投影，侧栏列表上下边缘淡出，去掉列表与设置行分界线，设置行“模型与提供商”
-  更名为“模型”，模型页合并添加入口并给所有提供商统一小箭头。
+  更名为“模型”，模型页合并添加入口并给所有提供商统一小箭头；alpha.5 关闭弹窗背景模糊
+  材质消除深色圆角白边，并为行菜单加入极短的淡入/缩放与淡出过渡，避免弹出闪烁。
 
 ## 已经实现
 
@@ -204,7 +205,8 @@ revision 冲突、HMR 上下文写入、工作区父级与归档/置顶元数据
 模型设置快照的密钥脱敏、一次性加密信封、篡改/跨设备/重放拒绝、提供商增删改校验、
 辅助模型与只读拒绝。
 真实 DSH 集成与平板真机验证见
-[v0.6.0-alpha.4 验证记录](docs/verification-v0.6.0-alpha.4.md)，历史记录保留
+[v0.6.0-alpha.5 验证记录](docs/verification-v0.6.0-alpha.5.md)，历史记录保留
+[v0.6.0-alpha.4 验证](docs/verification-v0.6.0-alpha.4.md)、
 [v0.6.0-alpha.3 验证](docs/verification-v0.6.0-alpha.3.md)、
 [v0.6.0-alpha.2 验证](docs/verification-v0.6.0-alpha.2.md)、
 [v0.6.0-alpha.1 验证](docs/verification-v0.6.0-alpha.1.md)、
@@ -239,6 +241,7 @@ DSH 0.4 的网关适配记录见
 - [v0.6.0-alpha.2 验证记录](docs/verification-v0.6.0-alpha.2.md)
 - [v0.6.0-alpha.3 验证记录](docs/verification-v0.6.0-alpha.3.md)
 - [v0.6.0-alpha.4 验证记录](docs/verification-v0.6.0-alpha.4.md)
+- [v0.6.0-alpha.5 验证记录](docs/verification-v0.6.0-alpha.5.md)
 - [应用图标](docs/app-icon.md)
 - [对话空态插画](docs/chat-artwork.md)
 - [v0.6.0 深度审查](docs/review-v0.6.0-alpha.1.md)
@@ -256,6 +259,7 @@ DSH 0.4 的网关适配记录见
 - [v0.5.0-alpha.6 方案](docs/plan-v0.5.0-alpha.6.md)
 - [v0.6.0-alpha.1 方案](docs/plan-v0.6.0-alpha.1.md)
 - [v0.6.0-alpha.4 方案](docs/plan-v0.6.0-alpha.4.md)
+- [v0.6.0-alpha.5 方案](docs/plan-v0.6.0-alpha.5.md)
 - [v0.2.0-alpha.2 方案](docs/plan-v0.2.0-alpha.2.md)
 - [v0.2.0-alpha.1 方案](docs/plan-v0.2.0-alpha.1.md)
 
