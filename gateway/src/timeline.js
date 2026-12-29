@@ -8,7 +8,7 @@
  */
 
 export const PROTOCOL_VERSION = 1
-export const GATEWAY_VERSION = '0.6.0-alpha.3'
+export const GATEWAY_VERSION = '0.7.0-alpha.1'
 
 const MAX_TOOL_ARGUMENTS = 4000
 const MAX_TOOL_OUTPUT = 4000

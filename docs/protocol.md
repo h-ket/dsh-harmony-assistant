@@ -498,6 +498,59 @@ HTTP 409 `model-settings/challenge-stale`；设备不匹配返回 403；信封�
 调用 DSH `llm.discoverModels` 查询端点公布的模型，返回 `models` 候选列表；失败返回
 400 `model-settings/discovery-failed`。该接口不写设置，也不保存临时密钥。
 
+### `GET /v1/plugins`
+
+需设备令牌。读取 DSH `pluginManager.listBundles()`，返回：
+
+```json
+{
+  "ok": true,
+  "bundles": [
+    {
+      "name": "dsh-obsidian",
+      "title": "dsh-obsidian",
+      "description": "...",
+      "version": "1.0.0",
+      "enabled": true,
+      "official": false,
+      "installed": true,
+      "removable": true,
+      "availability": "profile",
+      "readOnlyReason": "",
+      "rowCount": 1
+    }
+  ]
+}
+```
+
+只返回白名单字段；`source` 路径、`rows` 内部的 entryId、`installTarget`、`error.diagnostic`
+等不返回。DSH 不支持插件管理时返回 503 `plugins/unavailable`，读取失败返回 502 同码。
+
+### `POST /v1/plugins/bundle`
+
+请求 `{ "name": "<bundle 包名>", "enabled": true | false }`。只调用
+`pluginManager.setBundleEnabled(name, enabled)` 启停 bundle；不提供安装、移除、更新、版本豁免
+或配置编辑接口。成功返回：
+
+```json
+{
+  "ok": true,
+  "result": {
+    "changed": true,
+    "application": "applied | restart-required | overridden | failed | cancelled",
+    "stage": "enable",
+    "target": "dsh-obsidian",
+    "enabled": true,
+    "restartReason": "",
+    "warnings": [],
+    "error": null
+  }
+}
+```
+
+不返回 DSH 的包管理器输出、日志路径。缺少 `name` 或 `enabled` 非布尔返回 400
+`plugins/invalid`；调用失败返回 502 `plugins/failed`。
+
 ## 3. 会话流 `GET /v1/sessions/:id/stream`
 
 响应是长连接 `application/x-ndjson; charset=utf-8`，每行一个 JSON 帧；空行是保活心跳。

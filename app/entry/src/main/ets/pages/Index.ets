@@ -45,6 +45,8 @@ import {
   PairResponse,
   PendingImage,
   PermissionOption,
+  PluginBundleInfo,
+  PluginBundleUpdateResponse,
   PreferenceEntry,
   PreferenceUpdateRequest,
   PreferencesResponse,
@@ -223,6 +225,11 @@ struct Index {
   @State settingsModelPopupVisible: boolean = false
   @State settingsModelPopupPage: string = 'main'
   @State auxModelPopupVisible: boolean = false
+  @State pluginBundles: PluginBundleInfo[] = []
+  @State pluginsLoading: boolean = false
+  @State pluginsLoaded: boolean = false
+  @State pluginsError: string = ''
+  @State pluginToggleBusy: string = ''
   @State settingsChoicePopupVisible: boolean = false
   @State settingsChoicePopupKind: string = ''
   @State sidebarDragNonce: number = 0
@@ -793,6 +800,123 @@ struct Index {
     this.modelActionError = ''
     this.modelAddKey = ''
     this.modelAddKeyVisible = false
+  }
+
+  private openPluginsPage(): void {
+    this.showAppearanceMenu = false
+    this.settingsPage = 'plugins'
+    this.pluginsError = ''
+    this.loadPlugins()
+  }
+
+  private async loadPlugins(): Promise<void> {
+    if (this.client === null || this.pluginsLoading) {
+      return
+    }
+    this.pluginsLoading = true
+    this.pluginsError = ''
+    try {
+      const response = await this.client.listPlugins()
+      this.pluginBundles = response.bundles !== undefined ? response.bundles : []
+      this.pluginsLoaded = true
+    } catch (e) {
+      this.pluginsError = this.t('无法读取插件列表：', 'Could not load plugins: ') +
+        this.gatewayErrorMessage(e as Error)
+    } finally {
+      this.pluginsLoading = false
+    }
+  }
+
+  private pluginBundlesByOfficial(official: boolean): PluginBundleInfo[] {
+    const result: PluginBundleInfo[] = []
+    for (let i: number = 0; i < this.pluginBundles.length; i++) {
+      if ((this.pluginBundles[i].official === true) === official) {
+        result.push(this.pluginBundles[i])
+      }
+    }
+    return result
+  }
+
+  private pluginBundleTitle(bundle: PluginBundleInfo): string {
+    if (bundle.title !== undefined && bundle.title.length > 0) {
+      return bundle.title
+    }
+    return bundle.name
+  }
+
+  private pluginBundleSubtitle(bundle: PluginBundleInfo): string {
+    const parts: string[] = []
+    if (bundle.description !== undefined && bundle.description.length > 0) {
+      parts.push(bundle.description)
+    } else if (bundle.name.length > 0) {
+      parts.push(bundle.name)
+    }
+    if (bundle.version !== undefined && bundle.version.length > 0) {
+      parts.push(bundle.version)
+    }
+    if (bundle.rowCount !== undefined && bundle.rowCount > 1) {
+      parts.push(bundle.rowCount + this.t(' 个插件', ' plugins'))
+    }
+    return parts.join(' · ')
+  }
+
+  private onPluginBundleToggle(bundle: PluginBundleInfo, enabled: boolean): void {
+    if (this.pluginToggleBusy.length > 0 || this.client === null) {
+      return
+    }
+    if (enabled) {
+      this.applyPluginBundleEnabled(bundle, true)
+      return
+    }
+    AlertDialog.show({
+      title: this.t('停用插件？', 'Disable plugin?'),
+      message: this.t('停用后相关功能将立即不可用，可随时重新启用。',
+        'Its features will stop working immediately until you enable it again.'),
+      autoCancel: true,
+      alignment: DialogAlignment.Center,
+      primaryButton: {
+        value: this.t('取消', 'Cancel'),
+        action: () => {
+        }
+      },
+      secondaryButton: {
+        value: this.t('停用', 'Disable'),
+        action: () => {
+          this.applyPluginBundleEnabled(bundle, false)
+        }
+      }
+    })
+  }
+
+  private async applyPluginBundleEnabled(bundle: PluginBundleInfo, enabled: boolean): Promise<void> {
+    if (this.pluginToggleBusy.length > 0 || this.client === null) {
+      return
+    }
+    this.pluginToggleBusy = bundle.name
+    this.pluginsError = ''
+    try {
+      const response: PluginBundleUpdateResponse = await this.client.setPluginBundleEnabled(bundle.name, enabled)
+      const result = response.result
+      if (result !== undefined && result !== null && result.error !== undefined && result.error !== null) {
+        this.pluginsError = this.t('切换失败：', 'Could not switch: ') +
+          (result.error.diagnostic !== undefined && result.error.diagnostic.length > 0
+            ? result.error.diagnostic : (result.error.code !== undefined ? result.error.code : ''))
+      } else if (result !== undefined && result !== null && result.application === 'restart-required') {
+        promptAction.showToast({
+          message: this.t('已保存，需要重启 DSH 生效', 'Saved; restart DSH to apply'),
+          duration: 2200
+        })
+      } else if (result !== undefined && result !== null && result.application === 'failed') {
+        this.pluginsError = this.t('切换失败：', 'Could not switch: ') + bundle.name
+      } else {
+        promptAction.showToast({ message: this.t('已更新', 'Updated'), duration: 1500 })
+      }
+    } catch (e) {
+      this.pluginsError = this.t('切换失败：', 'Could not switch: ') + this.gatewayErrorMessage(e as Error)
+    } finally {
+      this.pluginToggleBusy = ''
+    }
+    await this.loadPlugins()
   }
 
   private async openModelsPage(): Promise<void> {
@@ -8307,7 +8431,7 @@ struct Index {
         (this.online ? this.t('在线', 'Online') : this.t('离线', 'Offline'))
     }
     if (kind === 'version') {
-    return '0.6.0-alpha.9'
+    return '0.7.0-alpha.1'
     }
     if (kind === 'models') {
       if (!this.modelsLoaded) {
@@ -8402,6 +8526,8 @@ struct Index {
       } else if (kind === 'help') {
         this.showAppearanceMenu = false
         this.settingsPage = 'help'
+      } else if (kind === 'plugins') {
+        this.openPluginsPage()
       } else if (kind === 'models') {
         this.showAppearanceMenu = false
         this.openModelsPage()
@@ -8474,6 +8600,8 @@ struct Index {
         this.DevicesPage()
       } else if (this.settingsPage === 'help') {
         this.HelpPage()
+      } else if (this.settingsPage === 'plugins') {
+        this.PluginsPage()
       } else if (this.settingsPage === 'models' || this.settingsPage === 'modelProvider' ||
         this.settingsPage === 'modelsAdd' || this.settingsPage === 'modelsAux' ||
         this.settingsPage === 'modelForm') {
@@ -8724,6 +8852,124 @@ struct Index {
       }
     }
     return ''
+  }
+
+  @Builder
+  PluginBundleSection(official: boolean, labelZh: string, labelEn: string) {
+    if (this.pluginBundlesByOfficial(official).length > 0) {
+      Column() {
+        Text(this.t(labelZh, labelEn) + ' · ' + this.pluginBundlesByOfficial(official).length)
+          .fontSize(this.fs(12))
+          .fontWeight(FontWeight.Medium)
+          .fontColor(this.pal().textSecondary)
+          .width('100%')
+          .padding({ left: 4, top: 6, bottom: 8 })
+        ForEach(this.pluginBundlesByOfficial(official), (bundle: PluginBundleInfo) => {
+          this.PluginBundleRow(bundle)
+        }, (bundle: PluginBundleInfo): string => bundle.name)
+      }
+      .width('100%')
+    }
+  }
+
+  @Builder
+  PluginBundleRow(bundle: PluginBundleInfo) {
+    Row() {
+      Column() {
+        Text(this.pluginBundleTitle(bundle))
+          .fontSize(this.fs(15))
+          .fontColor(this.pal().text)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .width('100%')
+        Text(this.pluginBundleSubtitle(bundle))
+          .fontSize(this.fs(11))
+          .lineHeight(this.fs(16))
+          .fontColor(this.pal().textMuted)
+          .maxLines(2)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .width('100%')
+          .margin({ top: 2 })
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
+      Toggle({ type: ToggleType.Switch, isOn: bundle.enabled === true })
+        .selectedColor(this.pal().accent)
+        .enabled(this.pluginToggleBusy.length === 0)
+        .margin({ left: 10 })
+        .onChange((isOn: boolean) => {
+          if (isOn !== (bundle.enabled === true)) {
+            this.onPluginBundleToggle(bundle, isOn)
+          }
+        })
+    }
+    .width('100%')
+    .padding({ left: 14, right: 12, top: 12, bottom: 12 })
+    .backgroundColor(this.pal().card)
+    .borderRadius(16)
+    .margin({ bottom: 8 })
+  }
+
+  @Builder
+  PluginsPage() {
+    Column() {
+      this.SettingsHeader('插件管理', 'Plugin manager', 'back')
+      if (this.pluginsLoading && !this.pluginsLoaded) {
+        Row() {
+          LoadingProgress()
+            .width(20)
+            .height(20)
+            .color(this.pal().accent)
+          Text(this.t('读取插件列表…', 'Loading plugins…'))
+            .fontSize(this.fs(12))
+            .fontColor(this.pal().textSecondary)
+            .margin({ left: 8 })
+        }
+        .width('100%')
+        .constraintSize({ maxWidth: CONTENT_MAX_WIDTH })
+        .padding({ left: 24, right: 24, top: 8, bottom: 8 })
+      }
+      if (this.pluginsError.length > 0) {
+        Text(this.pluginsError)
+          .fontSize(this.fs(12))
+          .lineHeight(this.fs(18))
+          .fontColor(this.pal().danger)
+          .width('100%')
+          .constraintSize({ maxWidth: CONTENT_MAX_WIDTH })
+          .padding({ left: 24, right: 24, top: 4, bottom: 6 })
+      }
+      Scroll() {
+        Column() {
+          Text(this.t('启用或停用电脑 DSH 的插件包；安装、移除与更新请在桌面 DSH 完成。',
+            'Enable or disable plugin bundles on your computer. Install, remove and update plugins from DSH Desktop.'))
+            .fontSize(this.fs(12))
+            .lineHeight(this.fs(18))
+            .fontColor(this.pal().textMuted)
+            .width('100%')
+            .padding({ left: 4, right: 4, top: 2, bottom: 10 })
+          if (this.pluginsLoaded && this.pluginBundles.length === 0) {
+            Text(this.t('没有可读取的插件', 'No plugins are available.'))
+              .fontSize(this.fs(13))
+              .fontColor(this.pal().textSecondary)
+              .padding(16)
+          }
+          this.PluginBundleSection(true, '官方插件', 'Official plugins')
+          this.PluginBundleSection(false, '社区插件', 'Community plugins')
+        }
+        .width('100%')
+        .constraintSize({ maxWidth: CONTENT_MAX_WIDTH })
+        .padding({ left: 16, right: 16, top: 4, bottom: 28 })
+      }
+      .layoutWeight(1)
+      .align(Alignment.Top)
+      .width('100%')
+      .scrollBar(BarState.Off)
+      .edgeEffect(EdgeEffect.Spring)
+    }
+    .width('100%')
+    .height('100%')
+    .alignItems(HorizontalAlign.Center)
+    .backgroundColor(this.pal().settingsBg)
   }
 
   @Builder
@@ -10191,6 +10437,18 @@ struct Index {
                 .fontColor(this.pal().danger)
                 .padding({ left: 14, right: 14, top: 6 })
             }
+
+            Text(this.t('插件', 'Plugins'))
+              .fontSize(this.fs(12))
+              .fontColor(this.pal().textMuted)
+              .width('100%')
+              .padding({ left: 14, top: 22, bottom: 8 })
+            Column() {
+              this.SettingRow('tool', '插件管理', 'Plugin manager', 'plugins', true, false)
+            }
+            .width('100%')
+            .backgroundColor(this.pal().card)
+            .borderRadius(20)
 
             Text(this.t('关于', 'About'))
               .fontSize(this.fs(12))

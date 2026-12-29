@@ -365,6 +365,9 @@ export class HarmonyGateway {
     if (parts[1] === 'model-settings') {
       return this.handleModelSettings(req, res, parts, method, device)
     }
+    if (parts[1] === 'plugins') {
+      return this.handlePlugins(req, res, parts, method)
+    }
     if (parts[1] === 'fs' && parts[2] === 'directories' && parts.length === 3 && method === 'GET') {
       const directory = await this.listDirectory(url.searchParams.get('path') || '')
       return this.sendJson(res, 200, { ok: true, ...directory })
@@ -570,6 +573,96 @@ export class HarmonyGateway {
       }
       throw error
     }
+  }
+
+  pluginManagerService() {
+    const manager = this.service('pluginManager')
+    if (!manager || typeof manager.listBundles !== 'function' ||
+      typeof manager.setBundleEnabled !== 'function') {
+      throw new HttpError(503, 'plugins/unavailable', '当前 DSH 不支持插件管理')
+    }
+    return manager
+  }
+
+  pluginText(value) {
+    if (typeof value === 'string') return value
+    if (value && typeof value === 'object') {
+      for (const key of ['zh', 'zh-CN', 'zh-Hans', 'en']) {
+        if (typeof value[key] === 'string' && value[key]) return value[key]
+      }
+      for (const key of Object.keys(value)) {
+        if (typeof value[key] === 'string' && value[key]) return value[key]
+      }
+    }
+    return ''
+  }
+
+  publicPluginBundle(bundle) {
+    const rows = Array.isArray(bundle?.rows) ? bundle.rows : []
+    const meta = bundle?.meta
+    return {
+      name: typeof bundle?.name === 'string' ? bundle.name : '',
+      title: this.pluginText(meta?.title),
+      description: this.pluginText(meta?.description),
+      version: typeof bundle?.version === 'string' ? bundle.version : '',
+      enabled: bundle?.enabled === true,
+      official: bundle?.official === true,
+      installed: bundle?.installed === true,
+      removable: bundle?.removable === true,
+      availability: typeof bundle?.availability === 'string' ? bundle.availability : '',
+      readOnlyReason: typeof bundle?.readOnlyReason === 'string' ? bundle.readOnlyReason : '',
+      rowCount: rows.length,
+    }
+  }
+
+  publicPluginChange(result) {
+    return {
+      changed: result?.changed === true,
+      application: typeof result?.application === 'string' ? result.application : '',
+      stage: typeof result?.stage === 'string' ? result.stage : '',
+      target: typeof result?.target === 'string' ? result.target : '',
+      enabled: typeof result?.enabled === 'boolean' ? result.enabled : null,
+      restartReason: typeof result?.restartReason === 'string' ? result.restartReason : '',
+      warnings: Array.isArray(result?.warnings) ? result.warnings.filter(item => typeof item === 'string') : [],
+      error: result?.error && typeof result.error === 'object'
+        ? {
+            code: typeof result.error.code === 'string' ? result.error.code : '',
+            diagnostic: typeof result.error.diagnostic === 'string' ? result.error.diagnostic : '',
+          }
+        : null,
+    }
+  }
+
+  async handlePlugins(req, res, parts, method) {
+    const manager = this.pluginManagerService()
+    if (parts.length === 2 && method === 'GET') {
+      let bundles = []
+      try {
+        bundles = await manager.listBundles()
+      } catch (error) {
+        throw new HttpError(502, 'plugins/unavailable', '无法读取插件列表')
+      }
+      return this.sendJson(res, 200, {
+        ok: true,
+        bundles: (Array.isArray(bundles) ? bundles : []).map(bundle => this.publicPluginBundle(bundle)),
+      })
+    }
+    if (parts.length === 3 && parts[2] === 'bundle' && method === 'POST') {
+      const body = await this.readJson(req)
+      const name = typeof body.name === 'string' ? body.name.trim() : ''
+      const enabled = body.enabled
+      if (!name || typeof enabled !== 'boolean') {
+        throw new HttpError(400, 'plugins/invalid', '缺少插件名或启用状态')
+      }
+      let result
+      try {
+        result = await manager.setBundleEnabled(name, enabled)
+      } catch (error) {
+        throw new HttpError(502, 'plugins/failed', error?.message || '插件状态切换失败')
+      }
+      return this.sendJson(res, 200, { ok: true, result: this.publicPluginChange(result) })
+    }
+    throw new HttpError(404, 'gateway/not-found', '接口不存在')
   }
 
   directoryRoots() {

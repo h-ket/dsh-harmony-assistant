@@ -14,6 +14,9 @@ import {
   ModelSelection,
   ModelSettingsResponse,
   PairResponse,
+  PluginBundleUpdateRequest,
+  PluginBundleUpdateResponse,
+  PluginsResponse,
   PreferenceUpdateRequest,
   PreferencesResponse,
   PromptImage,
@@ -389,5 +392,16 @@ export class GatewayClient {
   async discoverModels(body: ModelApplyRequest): Promise<ModelDiscoveryResponse> {
     const text: string = await this.request('/v1/model-settings/discover', http.RequestMethod.POST, JSON.stringify(body))
     return JSON.parse(text) as ModelDiscoveryResponse
+  }
+
+  async listPlugins(): Promise<PluginsResponse> {
+    const text: string = await this.request('/v1/plugins', http.RequestMethod.GET, '')
+    return JSON.parse(text) as PluginsResponse
+  }
+
+  async setPluginBundleEnabled(name: string, enabled: boolean): Promise<PluginBundleUpdateResponse> {
+    const body: PluginBundleUpdateRequest = { name: name, enabled: enabled }
+    const text: string = await this.request('/v1/plugins/bundle', http.RequestMethod.POST, JSON.stringify(body))
+    return JSON.parse(text) as PluginBundleUpdateResponse
   }
 }

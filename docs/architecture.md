@@ -31,6 +31,10 @@ DSH Runtime：模型、工具、技能、MCP、内置/插件会话、审批
   这些 namespace 的真实值和版本；网关不读写 DSH 配置文件，也不透传通用设置接口。
   网关的 HTTP 回调继承插件加载时的 HMR 异步上下文；配置写入前会退出该上下文，避免
   DSH 的配置事务嵌套错误。
+- 受限插件管理：`GET /v1/plugins` 仅返回插件包名称、本地化标题/说明、版本、启用状态及
+  是否官方/已安装/可移除/行数，不返回本机路径或安装凭证；`POST /v1/plugins/bundle` 仅调用
+  DSH `pluginManager.setBundleEnabled(name, enabled)` 启停 bundle，不暴露安装、移除、更新、
+  版本豁免或配置编辑。两者都要求设备令牌。
 - 状态目录默认 `~/.dsh/harmony-assistant-gateway/`，只保存配对码、设备名称、
   令牌的 SHA-256 摘要和最后活动时间；不保存明文设备令牌。
 - 移动工作区默认 `~/DSH/mobile-chat`，启动时若不存在则创建并调用

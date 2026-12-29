@@ -103,7 +103,7 @@ async function setup(options = {}) {
   }]
   const calls = {
     prompt: [], cancel: [], create: [], sessionActions: [], workspaceActions: [],
-    sessionRenames: [], sessionDeletes: [], selectModel: [], permissionSet: [],
+    sessionRenames: [], sessionDeletes: [], selectModel: [], permissionSet: [], pluginActions: [],
   }
   const modelGroups = [
     {
@@ -338,7 +338,31 @@ async function setup(options = {}) {
     delete registry.deleteSession
   }
   const fakeSettings = options.noSettings ? null : createFakeSettings(options)
-  const ctx = { sessionController: controller, workspaceRegistry: registry }
+  const ctx = {
+    sessionController: controller,
+    workspaceRegistry: registry,
+    pluginManager: {
+      async listBundles() {
+        return [
+          {
+            name: 'dsh-demo', version: '1.2.3', enabled: true, official: false, installed: true,
+            removable: true, availability: 'profile', source: 'C:/secret/plugin/path',
+            meta: { title: { zh: '演示插件', en: 'Demo plugin' }, description: '演示说明' },
+            rows: [{ rowId: 'a' }, { rowId: 'b' }],
+          },
+          { name: 'dsh-off', version: '0.1.0', enabled: false, installed: true, rows: [] },
+        ]
+      },
+      async setBundleEnabled(name, enabled) {
+        calls.pluginActions.push({ name, enabled })
+        return {
+          changed: true, application: 'restart-required', stage: 'enable', target: name,
+          enabled, restartReason: 'unmanaged-plugin', warnings: ['w1'], error: null,
+          packageResult: { output: 'must-not-leak' },
+        }
+      },
+    },
+  }
   ctx.agentPresets = {
     async remoteExportList() {
       return {
@@ -1823,5 +1847,49 @@ test('model settings validate auxiliary choices and refuse read-only deployments
   } finally {
     await readOnly.gateway.stop()
     await rm(readOnly.temp, { recursive: true, force: true })
+  }
+})
+
+test('gateway lists plugin bundles and toggles one with sanitized fields', async () => {
+  const { gateway, temp, calls } = await setup()
+  try {
+    assert.equal((await fetch(url(gateway, '/v1/plugins'))).status, 401)
+    const pairResponse = await fetch(url(gateway, '/v1/pair'), {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ code: PAIR_CODE, deviceName: 'MatePad 测试', platform: 'HarmonyOS' }),
+    })
+    const paired = await pairResponse.json()
+    const auth = { authorization: `Bearer ${paired.token}`, 'content-type': 'application/json' }
+
+    const listed = await (await fetch(url(gateway, '/v1/plugins'), { headers: auth })).json()
+    assert.equal(listed.ok, true)
+    assert.equal(listed.bundles.length, 2)
+    assert.deepEqual(listed.bundles[0], {
+      name: 'dsh-demo', title: '演示插件', description: '演示说明', version: '1.2.3', enabled: true,
+      official: false, installed: true, removable: true, availability: 'profile',
+      readOnlyReason: '', rowCount: 2,
+    })
+    assert.equal(listed.bundles[0].source, undefined)
+    assert.equal(listed.bundles[1].enabled, false)
+
+    const toggledResponse = await fetch(url(gateway, '/v1/plugins/bundle'), {
+      method: 'POST', headers: auth, body: JSON.stringify({ name: 'dsh-demo', enabled: false }),
+    })
+    assert.equal(toggledResponse.status, 200)
+    const toggled = await toggledResponse.json()
+    assert.equal(toggled.result.application, 'restart-required')
+    assert.equal(toggled.result.restartReason, 'unmanaged-plugin')
+    assert.equal(toggled.result.packageResult, undefined)
+    assert.deepEqual(calls.pluginActions, [{ name: 'dsh-demo', enabled: false }])
+
+    const invalid = await fetch(url(gateway, '/v1/plugins/bundle'), {
+      method: 'POST', headers: auth, body: JSON.stringify({ name: 'dsh-demo' }),
+    })
+    assert.equal(invalid.status, 400)
+    assert.equal((await invalid.json()).error.code, 'plugins/invalid')
+  } finally {
+    await gateway.stop()
+    await rm(temp, { recursive: true, force: true })
   }
 })

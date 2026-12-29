@@ -674,3 +674,50 @@ export interface ModelDiscoverPayload {
   api?: string
   apiKey?: string
 }
+
+export interface PluginBundleInfo {
+  name: string
+  title?: string
+  description?: string
+  version?: string
+  enabled?: boolean
+  official?: boolean
+  installed?: boolean
+  removable?: boolean
+  availability?: string
+  readOnlyReason?: string
+  rowCount?: number
+}
+
+export interface PluginsResponse {
+  ok?: boolean
+  bundles?: PluginBundleInfo[]
+  error?: ApiError
+}
+
+export interface PluginBundleUpdateRequest {
+  name: string
+  enabled: boolean
+}
+
+export interface PluginBundleError {
+  code?: string
+  diagnostic?: string
+}
+
+export interface PluginBundleChange {
+  changed?: boolean
+  application?: string
+  stage?: string
+  target?: string
+  enabled?: boolean | null
+  restartReason?: string
+  warnings?: string[]
+  error?: PluginBundleError | null
+}
+
+export interface PluginBundleUpdateResponse {
+  ok?: boolean
+  result?: PluginBundleChange
+  error?: ApiError
+}
