@@ -341,6 +341,8 @@ struct Index {
   private longPressClearTimer: number = -1
   private copyResetTimer: number = -1
   private chatOptionPendingPage: string = ''
+  private chatOptionAnchorTapKind: string = ''
+  private appearanceAnchorTapWhileOpen: boolean = false
   private languageRevision: number = 0
   private appearanceRevision: number = 0
   private legacyLanguage: string = 'system'
@@ -2468,6 +2470,7 @@ struct Index {
       return
     }
     this.chatOptionPendingPage = ''
+    this.chatOptionAnchorTapKind = ''
     this.chatOptionPopupKind = kind
     this.chatOptionPopupPage = 'main'
     this.chatOptionError = ''
@@ -2479,10 +2482,26 @@ struct Index {
 
   private closeChatOptionPopup(): void {
     this.chatOptionPendingPage = ''
+    this.chatOptionAnchorTapKind = ''
     this.chatOptionPopupVisible = false
     this.chatOptionPopupKind = ''
     this.chatOptionPopupPage = 'main'
     this.chatOptionError = ''
+  }
+
+  private onOptionEntryTap(kind: string): void {
+    // Tapping the entry that owns the open popup dismisses it; autoCancel may
+    // hide the popup before onClick runs, so remember the touch-down state and
+    // never reopen from the same tap.
+    const suppressReopen: boolean = this.chatOptionAnchorTapKind === kind
+    this.chatOptionAnchorTapKind = ''
+    if (suppressReopen) {
+      if (this.chatOptionPopupVisible && this.chatOptionPopupKind === kind) {
+        this.closeChatOptionPopup()
+      }
+      return
+    }
+    this.openConversationOptionPage(kind)
   }
 
   private switchChatOptionPage(page: string): void {
@@ -6067,9 +6086,9 @@ struct Index {
       .width(20)
       .height(28)
       Text(this.workspaceTitleForRow(row))
-        .fontSize(this.fs(13))
-        .fontWeight(FontWeight.Medium)
-        .fontColor(this.pal().textSecondary)
+        .fontSize(this.fs(15))
+        .fontWeight(FontWeight.Regular)
+        .fontColor(this.pal().text)
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .layoutWeight(1)
@@ -6248,10 +6267,6 @@ struct Index {
         (this.currentPage === 'chat' && this.activeSessionId === row.sessionId ?
           this.pal().selectedRowBg : '#00000000')))
     .accessibilityDescription(this.sessionRowAccessibilityDescription(row.sessionId))
-    .border({
-      width: this.draggingRowKey === row.key ? 1 : 0,
-      color: this.draggingRowKey === row.key ? this.pal().accent : '#00000000'
-    })
     .scale({
       x: this.draggingRowKey === row.key ? 1.025 : 1,
       y: this.draggingRowKey === row.key ? 1.025 : 1
@@ -7071,8 +7086,14 @@ struct Index {
     .padding({ left: 4, right: 4, top: 6, bottom: 6 })
     .alignItems(VerticalAlign.Center)
     .enabled(!this.chatOptionBusy)
+    .onTouch((event: TouchEvent) => {
+      if (event.type === TouchType.Down) {
+        this.chatOptionAnchorTapKind = this.chatOptionPopupVisible && this.chatOptionPopupKind === kind
+          ? kind : ''
+      }
+    })
     .onClick(() => {
-      this.openConversationOptionPage(kind)
+      this.onOptionEntryTap(kind)
     })
     .bindPopup(this.chatOptionPopupVisible && this.chatOptionPopupKind === kind, {
       builder: this.ChatOptionPopup,
@@ -7810,7 +7831,7 @@ struct Index {
         (this.online ? this.t('在线', 'Online') : this.t('离线', 'Offline'))
     }
     if (kind === 'version') {
-    return '0.6.0-alpha.6'
+    return '0.6.0-alpha.7'
     }
     if (kind === 'models') {
       if (!this.modelsLoaded) {
@@ -7858,6 +7879,11 @@ struct Index {
     .width('100%')
     .padding({ left: 16, right: 12, top: 14, bottom: 14 })
     .border({ width: { bottom: last ? 0 : 1 }, color: this.pal().borderSoft })
+    .onTouch((event: TouchEvent) => {
+      if (kind === 'appearance' && event.type === TouchType.Down) {
+        this.appearanceAnchorTapWhileOpen = this.showAppearanceMenu
+      }
+    })
     .onClick(() => {
       if (kind === 'language') {
         this.pendingLanguage = this.languageMode !== 'system' && isSupportedLocale(this.languageMode)
@@ -7865,7 +7891,9 @@ struct Index {
         this.showAppearanceMenu = false
         this.showLanguagePicker = true
       } else if (kind === 'appearance') {
-        this.showAppearanceMenu = !this.showAppearanceMenu
+        const suppressReopen: boolean = this.appearanceAnchorTapWhileOpen
+        this.appearanceAnchorTapWhileOpen = false
+        this.showAppearanceMenu = suppressReopen ? false : true
       } else if (kind === 'font') {
         this.showAppearanceMenu = false
         this.settingsPage = 'font'
@@ -10390,11 +10418,6 @@ struct Index {
           .fontWeight(FontWeight.Medium)
           .fontColor(this.pal().text)
           .margin({ top: 20 })
-        Text(this.t('工作区名称', 'Workspace name'))
-          .fontSize(this.fs(12))
-          .fontColor(this.pal().textMuted)
-          .width('100%')
-          .margin({ top: 14, bottom: 6 })
         TextInput({
           text: this.editingWorkspaceTitleDraft,
           placeholder: this.t('输入工作区名称', 'Enter a workspace name')
@@ -10405,9 +10428,11 @@ struct Index {
           .fontSize(this.fs(15))
           .fontColor(this.pal().text)
           .placeholderColor(this.pal().textMuted)
-          .backgroundColor(this.pal().surfaceSoft)
+          .backgroundColor('#00000000')
+          .border({ width: 1, color: this.pal().borderSoft })
           .borderRadius(12)
           .padding({ left: 12, right: 12 })
+          .margin({ top: 14 })
           .onChange((value: string) => {
             this.editingWorkspaceTitleDraft = value
             this.editingWorkspaceError = ''
@@ -10474,7 +10499,8 @@ struct Index {
               }
               .width('100%')
               .padding({ left: 12, right: 10, top: 10, bottom: 8 })
-              .backgroundColor(this.pal().surfaceSoft)
+              .backgroundColor('#00000000')
+              .border({ width: 1, color: this.pal().borderSoft })
               .borderRadius(14)
               .margin({ bottom: 8 })
             }, (pathValue: string, index: number): string => pathValue + ':' + index)
@@ -10496,7 +10522,8 @@ struct Index {
             .fontSize(this.fs(13))
             .fontColor(this.pal().text)
             .placeholderColor(this.pal().textMuted)
-            .backgroundColor(this.pal().surfaceSoft)
+            .backgroundColor('#00000000')
+            .border({ width: 1, color: this.pal().borderSoft })
             .borderRadius(12)
             .padding({ left: 10, right: 10 })
             .onChange((value: string) => {

@@ -2,8 +2,8 @@
   "app": {
     "bundleName": "com.dshharmonyassistant.app",
     "vendor": "dsh-harmony-assistant",
-    "versionCode": 6000006,
-    "versionName": "0.6.0-alpha.6",
+    "versionCode": 6000007,
+    "versionName": "0.6.0-alpha.7",
     "icon": "$media:app_icon",
     "label": "$string:app_name",
     "alternateIcons": [

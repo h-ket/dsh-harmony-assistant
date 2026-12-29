@@ -3,7 +3,7 @@
 DSH 的 HarmonyOS 原生助手。电脑上的 DeepSeek Harness 负责模型、工具、工作区和会话，
 手机与平板通过局域网里的窄网关接入，延续 C 端聊天 App 的使用方式。
 
-当前 App 是 **v0.6.0-alpha.6**，配套网关是 **v0.6.0-alpha.3**（DSH `0.4.0-rc.1`）：在 v0.1.0 的局域网配对、共享会话、文字/图片对话、
+当前 App 是 **v0.6.0-alpha.7**，配套网关是 **v0.6.0-alpha.3**（DSH `0.4.0-rc.1`）：在 v0.1.0 的局域网配对、共享会话、文字/图片对话、
 流式回答、新对话与停止生成之上，语言与外观沿用 DSH 的共享偏好；本版把多选升级为
 编辑模式，加入与 DSH 两端同步的会话/工作区管理、文件夹式工作区、按 DSH 样式重做的
 原生 Markdown 渲染，并让工作区真正成为可逐级展开/收起的文件夹。v0.5 增加图形化文件夹
@@ -25,7 +25,9 @@ DSH 的 HarmonyOS 原生助手。电脑上的 DeepSeek Harness 负责模型、�
   材质消除深色圆角白边，并为行菜单加入极短的淡入/缩放与淡出过渡，避免弹出闪烁；alpha.6
   让设置“外观”弹窗也去掉模糊白边并加入同样的短过渡，把对话区的工作区、预设模式、权限
   入口统一为同类小弹窗；模型入口改为“模型 / 推理等级”两行，分别淡出切换到模型列表与
-  当前模型可用的推理等级列表，选择后直接回写新对话草稿或当前会话。
+  当前模型可用的推理等级列表，选择后直接回写新对话草稿或当前会话；alpha.7 修复再次点击
+  入口会重新弹出小弹窗的问题，统一对话行与工作区行的字号与颜色，去掉编辑模式拖动时的
+  蓝色边框，并让“编辑工作区”弹窗去掉“工作区名称”标签、改用淡边缘线代替胶囊底色。
 
 ## 已经实现
 
@@ -208,7 +210,8 @@ revision 冲突、HMR 上下文写入、工作区父级与归档/置顶元数据
 模型设置快照的密钥脱敏、一次性加密信封、篡改/跨设备/重放拒绝、提供商增删改校验、
 辅助模型与只读拒绝。
 真实 DSH 集成与平板真机验证见
-[v0.6.0-alpha.6 验证记录](docs/verification-v0.6.0-alpha.6.md)，历史记录保留
+[v0.6.0-alpha.7 验证记录](docs/verification-v0.6.0-alpha.7.md)，历史记录保留
+[v0.6.0-alpha.6 验证](docs/verification-v0.6.0-alpha.6.md)、
 [v0.6.0-alpha.5 验证](docs/verification-v0.6.0-alpha.5.md)、
 [v0.6.0-alpha.4 验证](docs/verification-v0.6.0-alpha.4.md)、
 [v0.6.0-alpha.3 验证](docs/verification-v0.6.0-alpha.3.md)、
@@ -247,6 +250,7 @@ DSH 0.4 的网关适配记录见
 - [v0.6.0-alpha.4 验证记录](docs/verification-v0.6.0-alpha.4.md)
 - [v0.6.0-alpha.5 验证记录](docs/verification-v0.6.0-alpha.5.md)
 - [v0.6.0-alpha.6 验证记录](docs/verification-v0.6.0-alpha.6.md)
+- [v0.6.0-alpha.7 验证记录](docs/verification-v0.6.0-alpha.7.md)
 - [应用图标](docs/app-icon.md)
 - [对话空态插画](docs/chat-artwork.md)
 - [v0.6.0 深度审查](docs/review-v0.6.0-alpha.1.md)
@@ -266,6 +270,7 @@ DSH 0.4 的网关适配记录见
 - [v0.6.0-alpha.4 方案](docs/plan-v0.6.0-alpha.4.md)
 - [v0.6.0-alpha.5 方案](docs/plan-v0.6.0-alpha.5.md)
 - [v0.6.0-alpha.6 方案](docs/plan-v0.6.0-alpha.6.md)
+- [v0.6.0-alpha.7 方案](docs/plan-v0.6.0-alpha.7.md)
 - [v0.2.0-alpha.2 方案](docs/plan-v0.2.0-alpha.2.md)
 - [v0.2.0-alpha.1 方案](docs/plan-v0.2.0-alpha.1.md)
 
