@@ -152,9 +152,6 @@ struct Index {
   @State selectedSessionIds: string[] = []
   @State selectionBusy: boolean = false
   @State draggingRowKey: string = ''
-  @State dragOverlayVisible: boolean = false
-  @State dragOverlayY: number = 0
-  @State dragOverlayReturning: boolean = false
   @State rowMenuKey: string = ''
   @State rowMenuAbove: boolean = false
   @State rowMenuKind: string = ''
@@ -354,8 +351,6 @@ struct Index {
   private sidebarListTop: number = 0
   private sidebarListBottom: number = 0
   private rowMenuTops: Map<string, number> = new Map<string, number>()
-  private rowTops: Map<string, number> = new Map<string, number>()
-  private rowHeights: Map<string, number> = new Map<string, number>()
   private dotClickKey: string = ''
   private pressTimer: number = -1
   private pressKey: string = ''
@@ -382,15 +377,6 @@ struct Index {
   private dragAllowedStart: number = -1
   private dragAllowedEnd: number = -1
   private dragRawTarget: number = -1
-  private dragStartIndex: number = -1
-  private dragCurrentTarget: number = -1
-  private dragAllowedTop: number = 0
-  private dragAllowedBottom: number = 0
-  private dragStep: number = 0
-  private dragRowHeight: number = 0
-  private dragGrabOffset: number = 0
-  private dragRowSnapshot: SessionListRow | null = null
-  private dragEndTimer: number = -1
   private approvalPollTimer: number = -1
   private approvalPolling: boolean = false
 
@@ -2200,8 +2186,6 @@ struct Index {
       }
       this.closeRowMenu()
       this.rowMenuTops.clear()
-      this.rowTops.clear()
-      this.rowHeights.clear()
       this.dotClickKey = ''
       this.syncActiveSessionAfterMutation()
       await this.loadConversationOptions()
@@ -5114,7 +5098,11 @@ struct Index {
     while (end < rows.length && this.sameDragRun(source, rows[end])) {
       end++
     }
-    if (toIndex < start || toIndex >= end || fromIndex === toIndex) {
+    this.dragRawTarget = toIndex
+    this.dragAllowedStart = start
+    this.dragAllowedEnd = end
+    const targetIndex: number = Math.max(start, Math.min(end - 1, toIndex))
+    if (fromIndex === targetIndex) {
       return
     }
     const beforeIds: string[] = []
@@ -5123,7 +5111,7 @@ struct Index {
     }
     const reordered: string[] = beforeIds.slice()
     const moved: string[] = reordered.splice(fromIndex - start, 1)
-    reordered.splice(toIndex - start, 0, moved[0])
+    reordered.splice(targetIndex - start, 0, moved[0])
     const order: string[] = this.manualOrderWithSessions()
     const positions: number[] = []
     for (let i: number = 0; i < beforeIds.length; i++) {
@@ -5143,28 +5131,16 @@ struct Index {
     this.store.setString('sessionManualOrder', JSON.stringify(order))
   }
 
-  private startCustomDrag(row: SessionListRow, x: number, y: number): void {
-    if (!this.dragReorderEnabled() || row.kind !== 'session' || row.archived) {
+  private onRowDragLongPress(index: number): void {
+    if (!this.dragReorderEnabled()) {
       return
-    }
-    if (this.dragEndTimer >= 0) {
-      clearTimeout(this.dragEndTimer)
-      this.dragEndTimer = -1
     }
     const rows: SessionListRow[] = this.sessionRows(this.collapsedWorkspaceKeys)
-    let index: number = -1
-    for (let i: number = 0; i < rows.length; i++) {
-      if (rows[i].key === row.key) {
-        index = i
-        break
-      }
-    }
-    if (index < 0) {
+    const row: SessionListRow | undefined = this.rowAtDragIndex(index)
+    if (row === undefined || row.kind !== 'session' || row.archived) {
       return
     }
-    const top: number | undefined = this.rowTops.get(row.key)
-    const height: number | undefined = this.rowHeights.get(row.key)
-    if (top === undefined || height === undefined || height <= 0) {
+    if (this.draggingRowKey === row.key) {
       return
     }
     let start: number = index
@@ -5175,130 +5151,33 @@ struct Index {
     while (end < rows.length && this.sameDragRun(row, rows[end])) {
       end++
     }
-    const firstTop: number | undefined = this.rowTops.get(rows[start].key)
-    const lastTop: number | undefined = this.rowTops.get(rows[end - 1].key)
-    if (firstTop === undefined || lastTop === undefined) {
-      return
-    }
-    const secondTop: number | undefined = end - start > 1
-      ? this.rowTops.get(rows[start + 1].key) : undefined
-    this.dragRowSnapshot = row
     this.draggingRowKey = row.key
     this.dragOriginOrder = this.manualSessionOrder.slice()
-    this.dragStartIndex = index
-    this.dragCurrentTarget = index
     this.dragAllowedStart = start
     this.dragAllowedEnd = end
-    this.dragAllowedTop = firstTop
-    this.dragAllowedBottom = lastTop + height
-    this.dragRowHeight = height
-    this.dragStep = secondTop !== undefined ? secondTop - firstTop : height
-    if (this.dragStep <= 0) {
-      this.dragStep = height
-    }
-    this.dragGrabOffset = y - top
-    this.dragRawTarget = index
-    this.dragOverlayReturning = false
-    this.dragOverlayY = top - this.sidebarListTop
-    this.dragOverlayVisible = true
-    this.longPressOpenedKey = row.key
-  }
-
-  private moveCustomDrag(row: SessionListRow, x: number, y: number): void {
-    if (!this.dragOverlayVisible || this.draggingRowKey !== row.key ||
-      this.dragOriginOrder.length === 0) {
-      return
-    }
-    const maxTop: number = this.dragAllowedBottom - this.dragRowHeight
-    const rawTop: number = y - this.dragGrabOffset
-    const clampedTop: number = Math.max(this.dragAllowedTop, Math.min(maxTop, rawTop))
-    this.dragOverlayY = clampedTop - this.sidebarListTop
-    this.dragRawTarget = this.dragAllowedStart +
-      Math.round((rawTop - this.dragAllowedTop) / this.dragStep)
-    const target: number = Math.max(this.dragAllowedStart,
-      Math.min(this.dragAllowedEnd - 1, this.dragRawTarget))
-    if (target === this.dragCurrentTarget) {
-      return
-    }
-    const rows: SessionListRow[] = this.sessionRows(this.collapsedWorkspaceKeys)
-    let current: number = -1
-    for (let i: number = 0; i < rows.length; i++) {
-      if (rows[i].key === row.key) {
-        current = i
-        break
-      }
-    }
-    if (current < 0) {
-      return
-    }
-    this.dragCurrentTarget = target
-    this.handleManualDrag(current, target)
-  }
-
-  private endCustomDrag(cancel: boolean): void {
-    if (!this.dragOverlayVisible || this.draggingRowKey.length === 0) {
-      return
-    }
-    const key: string = this.draggingRowKey
-    const outside: boolean = cancel || this.dragRawTarget < this.dragAllowedStart ||
-      this.dragRawTarget >= this.dragAllowedEnd
-    let finalTop: number = this.dragAllowedTop +
-      (this.dragCurrentTarget - this.dragAllowedStart) * this.dragStep
-    if (outside) {
-      const order: string[] = this.dragOriginOrder.slice()
-      if (order.length > 0) {
-        this.manualSessionOrder = order
-        this.store.setString('sessionManualOrder', JSON.stringify(order))
-      }
-      finalTop = this.dragAllowedTop + (this.dragStartIndex - this.dragAllowedStart) * this.dragStep
-    }
-    this.dragOverlayReturning = true
-    this.dragOverlayY = finalTop - this.sidebarListTop
-    this.longPressOpenedKey = key
-    if (this.dragEndTimer >= 0) {
-      clearTimeout(this.dragEndTimer)
-    }
-    this.dragEndTimer = setTimeout(() => {
-      this.dragEndTimer = -1
-      this.draggingRowKey = ''
-      this.dragOverlayVisible = false
-      this.dragOverlayReturning = false
-      this.dragOriginOrder = []
-      this.dragRowSnapshot = null
-      this.dragAllowedStart = -1
-      this.dragAllowedEnd = -1
-      this.dragStartIndex = -1
-      this.dragCurrentTarget = -1
-      this.dragRawTarget = -1
-      this.clearRowLongPress()
-    }, 220)
-  }
-
-  private clearCustomDrag(): void {
-    if (this.dragEndTimer >= 0) {
-      clearTimeout(this.dragEndTimer)
-      this.dragEndTimer = -1
-    }
-    this.draggingRowKey = ''
-    this.dragOverlayVisible = false
-    this.dragOverlayReturning = false
-    this.dragOriginOrder = []
-    this.dragRowSnapshot = null
-    this.dragAllowedStart = -1
-    this.dragAllowedEnd = -1
-    this.dragStartIndex = -1
-    this.dragCurrentTarget = -1
     this.dragRawTarget = -1
   }
 
-  private dragOverlayRow(): SessionListRow {
-    if (this.dragRowSnapshot !== null) {
-      return this.dragRowSnapshot
+  private onRowDragStart(index: number): void {
+    this.onRowDragLongPress(index)
+  }
+
+  private onRowDragDrop(index: number): void {
+    // Allow roughly one row of overshoot beyond the workspace run before
+    // treating the release as outside and restoring the original order.
+    const outside: boolean = this.dragRawTarget >= 0 && this.dragAllowedStart >= 0 &&
+      (this.dragRawTarget < this.dragAllowedStart - 1 ||
+        this.dragRawTarget > this.dragAllowedEnd)
+    this.draggingRowKey = ''
+    if (outside && this.dragOriginOrder.length > 0) {
+      const order: string[] = this.dragOriginOrder.slice()
+      this.manualSessionOrder = order
+      this.store.setString('sessionManualOrder', JSON.stringify(order))
     }
-    return {
-      key: '', kind: '', title: '', depth: 0, sessionId: '', workspaceId: '',
-      running: false, updatedAt: 0, archived: false, pinned: false
-    }
+    this.dragOriginOrder = []
+    this.dragAllowedStart = -1
+    this.dragAllowedEnd = -1
+    this.dragRawTarget = -1
   }
 
   private resetSidebarModes(): void {
@@ -5309,7 +5188,7 @@ struct Index {
     this.editMode = false
     this.selectedSessionIds = []
     this.selectionBusy = false
-    this.clearCustomDrag()
+    this.draggingRowKey = ''
     try {
       this.getUIContext().getFocusController().clearFocus()
     } catch (e) {
@@ -5322,7 +5201,7 @@ struct Index {
     this.editMode = false
     this.selectedSessionIds = []
     this.selectionBusy = false
-    this.clearCustomDrag()
+    this.draggingRowKey = ''
     this.searching = true
     setTimeout(() => {
       if (this.searching) {
@@ -5350,7 +5229,7 @@ struct Index {
     this.searching = false
     this.selectedSessionIds = []
     this.selectionBusy = false
-    this.clearCustomDrag()
+    this.draggingRowKey = ''
     this.editMode = true
     try {
       this.getUIContext().getFocusController().clearFocus()
@@ -5364,7 +5243,7 @@ struct Index {
     }
     this.editMode = false
     this.selectedSessionIds = []
-    this.clearCustomDrag()
+    this.draggingRowKey = ''
   }
 
   private sessionSelected(sessionId: string): boolean {
@@ -5453,7 +5332,7 @@ struct Index {
         return
       }
     }
-    this.clearCustomDrag()
+    this.draggingRowKey = ''
     this.selectionBusy = true
     try {
       const result: SessionActionResponse = await this.client.updateSessionFlags(action, targets)
@@ -5676,26 +5555,7 @@ struct Index {
   private beginRowLongPress(row: SessionListRow, x: number, y: number): void {
     this.clearRowLongPress()
     this.longPressOpenedKey = ''
-    if (this.editMode) {
-      if (!this.dragReorderEnabled() || row.kind !== 'session' || row.archived) {
-        return
-      }
-      this.pressKey = row.key
-      this.pressRow = row
-      this.pressX = x
-      this.pressY = y
-      this.pressTimer = setTimeout(() => {
-        this.pressTimer = -1
-        const pressed: SessionListRow | null = this.pressRow
-        this.pressKey = ''
-        this.pressRow = null
-        if (pressed !== null && this.editMode && this.dragReorderEnabled()) {
-          this.startCustomDrag(pressed, this.pressX, this.pressY)
-        }
-      }, 360)
-      return
-    }
-    if (this.selectionBusy || this.rowActionBusy || this.showSettings ||
+    if (this.editMode || this.selectionBusy || this.rowActionBusy || this.showSettings ||
       this.rowMenuKey.length > 0) {
       return
     }
@@ -6724,19 +6584,6 @@ struct Index {
   }
 
   @Builder
-  DragOverlay() {
-    Column() {
-      this.SidebarSessionRow(this.dragOverlayRow())
-    }
-    .width('100%')
-    .padding({ left: 8, right: 8 })
-    .position({ x: 0, y: this.dragOverlayY })
-    .hitTestBehavior(HitTestMode.None)
-    .zIndex(20)
-    .animation({ duration: this.dragOverlayReturning ? 200 : 0, curve: Curve.EaseOut })
-  }
-
-  @Builder
   SidebarGroupRow(row: SessionListRow) {
     Row() {
       Stack({ alignContent: Alignment.Center }) {
@@ -6938,12 +6785,6 @@ struct Index {
       : { radius: 0, color: '#00000000', offsetX: 0, offsetY: 0 })
     .zIndex(this.draggingRowKey === row.key ? 3 : 0)
     .animation({ duration: 160, curve: Curve.EaseOut })
-    .onAreaChange((oldValue: Area, newValue: Area) => {
-      const top: number = this.areaGlobalTop(newValue)
-      const height: number = parseFloat(newValue.height.toString())
-      this.rowTops.set(row.key, top)
-      this.rowHeights.set(row.key, height)
-    })
     .onTouch((event: TouchEvent) => {
       if (event.type === TouchType.Down) {
         if (event.touches.length > 0) {
@@ -6951,17 +6792,12 @@ struct Index {
         }
       } else if (event.type === TouchType.Move) {
         if (event.touches.length > 0) {
-          if (this.dragOverlayVisible && this.draggingRowKey === row.key) {
-            this.moveCustomDrag(row, event.touches[0].windowX, event.touches[0].windowY)
-          } else {
-            this.moveRowLongPress(row, event.touches[0].windowX, event.touches[0].windowY)
-          }
+          this.moveRowLongPress(row, event.touches[0].windowX, event.touches[0].windowY)
         }
       } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
-        if (this.dragOverlayVisible && this.draggingRowKey === row.key) {
-          this.endCustomDrag(event.type === TouchType.Cancel)
-        } else {
-          this.clearRowLongPress()
+        this.clearRowLongPress()
+        if (this.editMode) {
+          this.draggingRowKey = ''
         }
       }
     })
@@ -6970,11 +6806,11 @@ struct Index {
         this.dotClickKey = ''
         return
       }
-      if (this.consumeLongPressClick(row)) {
-        return
-      }
       if (this.editMode) {
         this.toggleSessionSelected(row.sessionId)
+        return
+      }
+      if (this.consumeLongPressClick(row)) {
         return
       }
       if (this.isSessionArchived(row.sessionId)) {
@@ -7058,22 +6894,47 @@ struct Index {
       if (this.sessionRows(this.collapsedWorkspaceKeys).length > 0) {
         Stack({ alignContent: Alignment.TopStart }) {
           List() {
-            ForEach(this.sessionRows(this.collapsedWorkspaceKeys), (row: SessionListRow) => {
-              ListItem() {
-                if (row.kind === 'workspace' || row.kind === 'ungrouped') {
-                  this.SidebarGroupRow(row)
-                } else {
-                  this.SidebarSessionRow(row)
+            if (this.dragReorderEnabled()) {
+              ForEach(this.sessionRows(this.collapsedWorkspaceKeys), (row: SessionListRow) => {
+                ListItem() {
+                  if (row.kind === 'workspace' || row.kind === 'ungrouped') {
+                    this.SidebarGroupRow(row)
+                  } else {
+                    this.SidebarSessionRow(row)
+                  }
                 }
-              }
-              .opacity(this.draggingRowKey.length > 0 && row.kind === 'session' &&
-                row.key === this.draggingRowKey ? 0 : 1)
-            }, (row: SessionListRow): string => this.sidebarDragNonce + ':' + this.sessionListKey(row, this.collapsedWorkspaceKeys))
+              }, (row: SessionListRow): string => this.sidebarDragNonce + ':' + this.sessionListKey(row, this.collapsedWorkspaceKeys))
+                .onMove(
+                  (from: number, to: number): void => {
+                    this.handleManualDrag(from, to)
+                  },
+                  {
+                    onLongPress: (index: number): void => {
+                      this.onRowDragLongPress(index)
+                    },
+                    onDragStart: (index: number): void => {
+                      this.onRowDragStart(index)
+                    },
+                    onDrop: (index: number): void => {
+                      this.onRowDragDrop(index)
+                    }
+                  }
+                )
+            } else {
+              ForEach(this.sessionRows(this.collapsedWorkspaceKeys), (row: SessionListRow) => {
+                ListItem() {
+                  if (row.kind === 'workspace' || row.kind === 'ungrouped') {
+                    this.SidebarGroupRow(row)
+                  } else {
+                    this.SidebarSessionRow(row)
+                  }
+                }
+              }, (row: SessionListRow): string => this.sidebarDragNonce + ':' + this.sessionListKey(row, this.collapsedWorkspaceKeys))
+            }
           }
           .width('100%')
           .height('100%')
           .padding({ left: 8, right: 8 })
-          .enableScrollInteraction(this.draggingRowKey.length === 0)
           .scrollBar(BarState.Off)
           .edgeEffect(EdgeEffect.Spring)
           .onScrollIndex((first: number, last: number) => {
@@ -7116,9 +6977,6 @@ struct Index {
           .height('100%')
           .justifyContent(FlexAlign.SpaceBetween)
           .hitTestBehavior(HitTestMode.None)
-          if (this.dragOverlayVisible && this.editMode && this.dragRowSnapshot !== null) {
-            this.DragOverlay()
-          }
         }
         .width('100%')
         .layoutWeight(1)
@@ -8951,7 +8809,7 @@ struct Index {
         (this.online ? this.t('在线', 'Online') : this.t('离线', 'Offline'))
     }
     if (kind === 'version') {
-    return '0.7.0-alpha.8'
+    return '0.7.0-alpha.9'
     }
     if (kind === 'models') {
       if (!this.modelsLoaded) {
