@@ -1,15 +1,17 @@
 # 应用图标
 
-应用图标来自 HDSHA 的新版双配色矢量稿：
+应用图标来自 DSHA-Image 的双配色矢量稿。**所有应用图标的源文件、设计迭代与版本记录都
+集中在项目仓库的 `DSHA-Image/` 目录；其他位置不保存应用图标的 SVG 源副本，**只保留
+导出的 PNG 与图标切换/集成代码。
 
 | 版本 | 名称 | 源文件 | 色系 |
 |---|---|---|---|
-| Light `0.2.0-alpha.7` | 雾蓝柔光 | [assets/hdsha-app-icon.svg](assets/hdsha-app-icon.svg) | 高明度粉蓝底板与鲸鱼 `#7EC4E7 → #68AFDA`，背景圆 `#A9D9F0` |
-| Dark `0.3.0-alpha.5` | 深海夜光 | [assets/hdsha-app-icon-dark.svg](assets/hdsha-app-icon-dark.svg) | 夜海底板 `#203C56 → #081827`，冰蓝鲸鱼 `#92D8F3 → #65BCE4`，背景圆 `#3F80A5` |
+| Light `0.2.0-alpha.7` | 雾蓝柔光 | `DSHA-Image/DSHA-Image.light.svg` | 高明度粉蓝底板与鲸鱼 `#7EC4E7 → #68AFDA`，背景圆 `#A9D9F0` |
+| Dark `0.3.0-alpha.5` | 深海夜光 | `DSHA-Image/DSHA-Image.dark.svg` | 夜海底板 `#203C56 → #081827`，冰蓝鲸鱼 `#92D8F3 → #65BCE4`，背景圆 `#3F80A5` |
 
 两份 SVG 都是 1024 × 1024 视口，透明圆角底板、同套鲸鱼轮廓；不含嵌入位图、可见文字、
-脚本、滤镜或外链。来源和接缝修复记录在项目目录 `projects/HDSHA/README.md`（该目录不属于
-本仓库）。对外发布时仍需按适用平台和地区要求保留 AI 生成内容的来源说明。
+脚本、滤镜或外链。图稿源头与接缝修复记录在 `DSHA-Image/README.md`。对外发布时仍需按
+适用平台和地区要求保留 AI 生成内容的来源说明。
 
 ## 资源
 
@@ -21,7 +23,7 @@
 | `app/entry/src/main/resources/base/media/icon.png` | 216 × 216 RGBA | Ability 图标（Light） |
 | `app/entry/src/main/resources/base/media/startIcon.png` | 216 × 216 RGBA | 启动窗口图标（Light） |
 
-PNG 由对应 SVG 按目标尺寸直接栅格化（resvg，透明背景），四角 alpha 为 0；不包含参考
+PNG 由 `DSHA-Image/` 中对应的 SVG 按目标尺寸直接栅格化（resvg，透明背景），四角 alpha 为 0；不包含参考
 原图的 AIGC 元数据。
 
 ## Light / Dark 切换

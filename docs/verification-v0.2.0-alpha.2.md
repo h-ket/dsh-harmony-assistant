@@ -61,7 +61,7 @@ DSH：已安装的 `0.3.0-rc.5` 本机 Host；本仓库 gateway 已重载为 `0.
 
 ## 应用图标
 
-- 用仓库保留的 HDSHA SVG 源栅格化生成 432×432（AppScope）和 216×216（Ability / 启动窗口）
+- 用仓库保留的 DSHA-Image SVG 源栅格化生成 432×432（AppScope）和 216×216（Ability / 启动窗口）
   三张透明 PNG；四角 alpha=0、中心不透明。
 - 安装 alpha.2 后回到平板桌面，DSH 应用图标已显示为浅蓝鲸鱼圆角图标，名称仍为 `DSH`。
 - 原始参考图的 AIGC 元数据未写入图标；矢量源及来源说明见

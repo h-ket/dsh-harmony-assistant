@@ -9,7 +9,7 @@
 
 1. 对话区的思考与工具过程行参考 DSH，不引入不可用的移动端能力。
 2. 对话列表按 DSH 的 View options 提供分组、排序和归档筛选。
-3. 使用 `projects/HDSHA/HDSHA.svg` 作为新应用图标，保留透明矢量源与来源说明。
+3. 使用 `DSHA-Image/archive/v0.2.0-alpha.2/DSHA-Image.svg` 作为新应用图标，保留透明矢量源与来源说明。
 
 ## 对照的 DSH 实现
 
@@ -74,9 +74,9 @@
 
 ### 图标
 
-- 由 HDSHA 1024 视口 SVG 栅格化为透明 PNG：AppScope 432、Ability 216、启动窗口 216；
+- 由 DSHA-Image 1024 视口 SVG 栅格化为透明 PNG：AppScope 432、Ability 216、启动窗口 216；
 - 原参考图与 AIGC 元数据不进入图标资源；矢量源保存在
-  `docs/assets/hdsha-app-icon.svg`，来源和渲染规格见 [app-icon.md](app-icon.md)。
+  `docs/assets/dsha-image-app-icon.svg`，来源和渲染规格见 [app-icon.md](app-icon.md)。
 
 ### 顺带修复
 
@@ -88,7 +88,7 @@
 - 新字段均来自已注入 DSH 服务的只读投影；未增加写接口、令牌、权限或公网入口。
 - 手动顺序、分组/排序/筛选均仅保存在 App 本机，不污染 DSH 共享设置。
 - 归档会话不可在 App 打开；不提供绕过 DSH 归档状态的入口。
-- HDSHA 图标元数据与来源说明保留；公开仓库不提交真机截图、设备标识、个人路径或测试标题。
+- DSHA-Image 图标元数据与来源说明保留；公开仓库不提交真机截图、设备标识、个人路径或测试标题。
 
 ## 版本
 

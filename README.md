@@ -3,14 +3,14 @@
 DSH 的 HarmonyOS 原生助手。电脑上的 DeepSeek Harness 负责模型、工具、工作区和会话，
 手机与平板通过局域网里的窄网关接入，延续 C 端聊天 App 的使用方式。
 
-当前 App 是 **v0.7.0-alpha.16**，配套网关是 **v0.7.0-alpha.16**（DSH `0.4.0-rc.1`）：在 v0.1.0 的局域网配对、共享会话、文字/图片对话、
+当前 App 是 **v0.7.0-alpha.17**，配套网关是 **v0.7.0-alpha.17**（DSH `0.4.0-rc.1`）：在 v0.1.0 的局域网配对、共享会话、文字/图片对话、
 流式回答、新对话与停止生成之上，语言与外观沿用 DSH 的共享偏好；本版把多选升级为
 编辑模式，加入与 DSH 两端同步的会话/工作区管理、文件夹式工作区、按 DSH 样式重做的
 原生 Markdown 渲染，并让工作区真正成为可逐级展开/收起的文件夹。v0.5 增加图形化文件夹
 浏览、可挂多个文件夹的“编辑工作区”、新对话的工作区/预设模式选择与对话权限/模型管理，
- 以及 HDSHA Light / Dark 双图标和设置页切换；alpha.2 把输入区改为无胶囊的图标/字样布局，
+ 以及 DSHA-Image Light / Dark 双图标和设置页切换；alpha.2 把输入区改为无胶囊的图标/字样布局，
  并把工作区、预设模式、权限、模型的默认值收进设置页；alpha.3 将空对话页原来的方框标志与
-  “想从哪里开始？”替换为透明底 HDSHA 太阳与鲸鱼插画，随 Light / Dark 主题切换并柔化融入
+  “想从哪里开始？”替换为透明底 DSHA-Image 太阳与鲸鱼插画，随 Light / Dark 主题切换并柔化融入
   界面，不铺整页背景；alpha.4 将新对话的工作区与预设模式入口移到插画下方，让插画和入口
   作为整体在对话页居中，输入区不再保留这一行；alpha.5 为宽屏的对话列表与对话页增加
   可拖动分隔条，侧栏默认 270vp、可在 220–440vp 内调整并保存到本机；alpha.6 让握柄
@@ -53,7 +53,9 @@ DSH 的 HarmonyOS 原生助手。电脑上的 DeepSeek Harness 负责模型、�
   运行中排队改为本机队列并支持编辑、删除与单条插话，输入框只用同一个按钮在停止与发送间
   切换，同时修复删除会话后侧栏残留缓存行；alpha.16 把拖拽排序扩展到工作区视图与工作区树
   中的同级工作区（不改变父子关系，不重排会话行），并按 DSH 电脑端的原始图形绘制权限盾牌、
-  工作区文件夹与预设节点图标（模型与推理等级入口暂不显示图标）。
+  工作区文件夹与预设节点图标（模型与推理等级入口暂不显示图标）；alpha.17 把图像素材
+  目录 DSHA-Image 并入主仓库，由它集中负责应用图标、空对话插画、权限/工作区/预设等
+  图标，并把图像资源名、设置文案与文档统一为 DSHA-Image。
 
 ## 已经实现
 
@@ -161,14 +163,19 @@ DSH 的 HarmonyOS 原生助手。电脑上的 DeepSeek Harness 负责模型、�
   复制按钮（复制后显示“已复制”）和 TS/JS、JSON、Shell、Python 的轻量词法高亮；
   支持任务列表、嵌套缩进、行内代码底色、引用左边线、分隔线、删除线、显式/GFM 自动链接，
   链接交给系统浏览器且默认无下划线。不执行 HTML、不自动加载远程图片，也不依赖 WebView。
-- **HDSHA Light / Dark 图标**：采用 [HDSHA 矢量稿](docs/app-icon.md) 的 Light“雾蓝柔光”
+- **DSHA-Image Light / Dark 图标**：采用 [DSHA-Image 矢量稿](docs/app-icon.md) 的 Light“雾蓝柔光”
   （`0.2.0-alpha.7`）与 Dark“深海夜光”（`0.3.0-alpha.5`）透明 PNG；`app.json5` 配置备用
   图标，设置页“应用图标”可预览并切换桌面/应用列表图标，选择保存在本机。
-- **HDSHA 空对话插画**：从同一套 Light / Dark 矢量稿移除圆角底板，只保留太阳与鲸鱼，
+- **DSHA-Image 空对话插画**：从同一套 Light / Dark 矢量稿移除圆角底板，只保留太阳与鲸鱼，
   以透明插画替换空对话页原来的方框标志和引导标题；插画 160 × 168vp，深色不透明度
   0.55、浅色 0.82。新对话时与图下方的工作区/预设入口作为一组在对话页可用区域居中；
   不铺满页面、不加额外背景或底板，有消息或生成中时不显示。素材与处理见
   [对话空态插画](docs/chat-artwork.md)。
+- **DSHA-Image 图像素材目录**：所有自定义图标——应用图标、空对话插画、权限盾牌、
+  工作区文件夹、预设三节点等小图标——的源文件、设计迭代、导出脚本与版本记录集中在
+  `DSHA-Image/` 目录。主仓库不保留其他矢量源副本，只保留导出的运行 PNG、由该目录脚本
+  生成的 `ui/DshGlyphs.ets` 与图标集成/切换代码。更新图标时修改 `DSHA-Image/` 中的源
+  并导出，再提交主仓库即可；小图标运行生成脚本。
 - **DSH 共享偏好（v0.2）**：Language 与 Appearance 以 DSH Host 设置为唯一来源
   （`locale.preference`、`ui-theme.preference`），在 App 改也会更新 DSH 的偏好；
   支持跟随系统及 DSH 内置 8 种语言：中文、English、日本語、Español、Français、
@@ -193,6 +200,7 @@ dsh-harmony-assistant/
 ├─ gateway/      DSH Host 插件：局域网窄网关，纯 Node ESM，无第三方运行时依赖
 ├─ app/          HarmonyOS Stage 模型 ArkTS 原生工程（单个 HAP）
 ├─ docs/         方案、协议、开发与首版验证记录
+├─ DSHA-Image/   图像素材目录：图标与空对话插画的矢量源、预览和版本记录
 ├─ README.md
 └─ AGENTS.md     给后续开发者的项目约束
 ```
@@ -337,6 +345,7 @@ DSH 0.4 的网关适配记录见
 - [v0.7.0-alpha.14 验证记录](docs/verification-v0.7.0-alpha.14.md)
 - [v0.7.0-alpha.15 验证记录](docs/verification-v0.7.0-alpha.15.md)
 - [v0.7.0-alpha.16 验证记录](docs/verification-v0.7.0-alpha.16.md)
+- [v0.7.0-alpha.17 验证记录](docs/verification-v0.7.0-alpha.17.md)
 - [应用图标](docs/app-icon.md)
 - [对话空态插画](docs/chat-artwork.md)
 - [v0.6.0 深度审查](docs/review-v0.6.0-alpha.1.md)
@@ -375,6 +384,7 @@ DSH 0.4 的网关适配记录见
 - [v0.7.0-alpha.14 方案](docs/plan-v0.7.0-alpha.14.md)
 - [v0.7.0-alpha.15 方案](docs/plan-v0.7.0-alpha.15.md)
 - [v0.7.0-alpha.16 方案](docs/plan-v0.7.0-alpha.16.md)
+- [v0.7.0-alpha.17 方案](docs/plan-v0.7.0-alpha.17.md)
 - [v0.2.0-alpha.2 方案](docs/plan-v0.2.0-alpha.2.md)
 - [v0.2.0-alpha.1 方案](docs/plan-v0.2.0-alpha.1.md)
 

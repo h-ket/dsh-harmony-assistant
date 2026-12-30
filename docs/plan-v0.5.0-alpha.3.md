@@ -1,11 +1,11 @@
-# v0.5.0-alpha.3 方案：空对话页的 HDSHA 太阳与鲸鱼
+# v0.5.0-alpha.3 方案：空对话页的 DSHA-Image 太阳与鲸鱼
 
 版本：App `0.5.0-alpha.3`（`versionCode: 5000003`），配套 gateway 保持
 `0.5.0-alpha.1`（协议和代码不变）。本次只调整 App 空对话页的视觉。
 
 ## 目标与边界
 
-把空对话页中央的蓝色方框标志和“想从哪里开始？”替换为 HDSHA 的太阳与鲸鱼，浅色和
+把空对话页中央的蓝色方框标志和“想从哪里开始？”替换为 DSHA-Image 的太阳与鲸鱼，浅色和
 深色分别使用对应的 Light / Dark 稿；图案保持透明，不添加圆角底板或额外背景，不把它
 铺成整页壁纸。启动、配对页的 `BrandMark`，桌面应用图标，对话内容和输入区都不变。
 
@@ -16,19 +16,19 @@
   继续保留。
 - 插画居中、`ImageFit.Contain`，尺寸 **160 × 168vp**；使用透明 PNG，不设背景色、
   圆角底板、边框或阴影，不改变主题 `chatBg`，也不改变侧栏和输入区层级。
-- 浅色用 `hdsha_chat_light.png`、深色用 `hdsha_chat_dark.png`，由 `dark()` 解析
+- 浅色用 `dsha_image_chat_light.png`、深色用 `dsha_image_chat_dark.png`，由 `dark()` 解析
   跟随系统/显式主题；不复制整页背景、不添加图块。为协调中性画布，按主题给插画加
-  **0.55（深色）/ 0.82（浅色）** 不透明度，保留 HDSHA 原始颜色。
+  **0.55（深色）/ 0.82（浅色）** 不透明度，保留 DSHA-Image 原始颜色。
 - 有消息、运行中或已有实时内容时仍走原列表，不显示插画；已有会话只保留原有功能和
   界面。
 
 ## 素材处理
 
-源稿是外部 HDSHA 目录中的 Light `0.2.0-alpha.7`、Dark `0.3.0-alpha.5`。两份分别
+源稿是外部 DSHA-Image 目录中的 Light `0.2.0-alpha.7`、Dark `0.3.0-alpha.5`。两份分别
 删除 `<path id="tile".../>` 圆角底板，将 `viewBox` 收为 `166 132 800 840`，以 resvg
 栅格化成 1280 × 1344 RGBA PNG；四角 alpha 为 0，不重新着色。仓库保存删除底板后的
-SVG（`docs/assets/hdsha-chat-{light,dark}.svg`）与运行 PNG
-（`app/entry/src/main/resources/base/media/hdsha_chat_{light,dark}.png`）。细节见
+SVG（`docs/assets/dsha-image-chat-{light,dark}.svg`）与运行 PNG
+（`app/entry/src/main/resources/base/media/dsha_image_chat_{light,dark}.png`）。细节见
 [对话空态插画](chat-artwork.md)。
 
 ## 反馈过程与取舍
@@ -36,7 +36,7 @@ SVG（`docs/assets/hdsha-chat-{light,dark}.svg`）与运行 PNG
 1. 最初把透明插画叠在整页对话区上；用户指出“不是放到整个页面那么大”，要求的是替换
    空对话页的方框与“想从哪里开始？”。于是删除整页背景与 `Stack`，只改空态分支。
 2. 只替换空态后，用户先觉得尺寸偏大；将 220 × 231vp 收缩到 160 × 168vp。
-3. 用户仍觉得饱和蓝图案破坏整体色调。没有增加底板/背景或换掉 HDSHA 主题色，而是
+3. 用户仍觉得饱和蓝图案破坏整体色调。没有增加底板/背景或换掉 DSHA-Image 主题色，而是
    分别给 Light / Dark 设置透明度，让同一套品牌图案降低对比、自然融入画布。
 
 ## 版本与验证

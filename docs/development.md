@@ -1,5 +1,15 @@
 # 开发环境与命令
 
+## 图像素材目录
+
+- `DSHA-Image/` 是主仓库内的图像素材目录，保存应用图标、空对话插画与权限/工作区/预设等
+  自定义小图标的矢量源、预览、导出脚本和版本记录；仓库其他位置只保留运行用 PNG、生成的
+  `app/entry/src/main/ets/ui/DshGlyphs.ets` 与集成代码，不保留矢量源副本。
+- 更新应用图标或插画时修改 `DSHA-Image/` 中的源并导出运行 PNG；更新小图标时修改
+  `DSHA-Image/icons/*.svg`，在主仓库根目录执行
+  `python DSHA-Image/scripts/export-glyphs.py` 重新生成 `DshGlyphs.ets`，然后与主仓库
+  其余改动一起提交。
+
 ## 已验证环境（2026-12-27）
 
 | 组件 | 版本 / 位置 |
@@ -20,11 +30,11 @@
 [v0.2.0-alpha.1](verification-v0.2.0-alpha.1.md) 与
 [v0.1.0](verification-v0.1.0.md)。
 
-当前 App 为 `0.7.0-alpha.16`，配套网关为 `0.7.0-alpha.16`。DSH 0.4 的适配过程与实测记录见
+当前 App 为 `0.7.0-alpha.17`，配套网关为 `0.7.0-alpha.17`。DSH 0.4 的适配过程与实测记录见
 [gateway-dsh-0.4.md](../gateway/docs/gateway-dsh-0.4.md)，v0.5 的图形化目录选择、工作区
 编辑、对话选项和图标验证见 [v0.5.0-alpha.1 验证记录](verification-v0.5.0-alpha.1.md)；
 输入区与默认设置调整见 [v0.5.0-alpha.2 验证记录](verification-v0.5.0-alpha.2.md)；
-空对话页的 HDSHA 插画、素材与 Light / Dark 真机核对见
+空对话页的 DSHA-Image 插画、素材与 Light / Dark 真机核对见
 [v0.5.0-alpha.3 验证记录](verification-v0.5.0-alpha.3.md) 与 [对话空态插画](chat-artwork.md)；
 alpha.4 把工作区/预设入口移到插画下方并与插画整组居中，见
 [v0.5.0-alpha.4 验证记录](verification-v0.5.0-alpha.4.md)；宽屏对话列表与对话页的
@@ -152,3 +162,5 @@ hdc -t <设备序列号> shell aa start -a EntryAbility -b com.dshharmonyassista
 [v0.7.0-alpha.15 验证记录](verification-v0.7.0-alpha.15.md)。
 工作区与工作区树中的同级工作区拖拽、DSH 原图权限/工作区/预设图标见
 [v0.7.0-alpha.16 验证记录](verification-v0.7.0-alpha.16.md)。
+DSHA-Image 图像素材目录接入与图像资源、文案统一改为 DSHA-Image 见
+[v0.7.0-alpha.17 验证记录](verification-v0.7.0-alpha.17.md)。

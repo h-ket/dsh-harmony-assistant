@@ -7,7 +7,7 @@
 - 会话/工作区的重命名、永久删除、归档工作区与未分组映射改变了移动端可写的数据模型；
 - 多选升级为同时承载选择与手动拖拽的编辑模式，交互模型发生变化；
 - Markdown 从占位式原生渲染改为按 DSH 排版与 token 重做，并加入代码复制；
-- 图标更新到 HDSHA `v0.2.0-alpha.3`（柔和增强版）。
+- 图标更新到 DSHA-Image `v0.2.0-alpha.3`（柔和增强版）。
 
 这不是 `0.2.0` 系列的补丁式增强，因此升 minor；协议仍是 v1 的向后兼容新增路由。
 
@@ -125,7 +125,7 @@
 
 ## 图标与版本
 
-- `docs/assets/hdsha-app-icon.svg` 与 HDSHA 源 `v0.2.0-alpha.3` 逐字节一致（SHA-256 相同），
+- `docs/assets/dsha-image-app-icon.svg` 与 DSHA-Image 源 `v0.2.0-alpha.3` 逐字节一致（SHA-256 相同），
   再将同一 1024 viewBox 矢量稿栅格化为 AppScope 432×432、Ability/启动 216×216 PNG。
 - App、gateway 版本统一为 `0.3.0-alpha.1`；App `versionCode: 3000001`。
 - 六种额外语言新增 44 个界面 key（初版 32 个 + 审查后补的错误/无障碍文案 12 个，

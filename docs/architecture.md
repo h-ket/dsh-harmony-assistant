@@ -175,23 +175,30 @@ DSH Runtime：模型、工具、技能、MCP、内置/插件会话、审批
   发送/停止键：权限贴近 +，模型贴近发送键，同样没有胶囊背景。运行中无草稿时显示停止
   方块；有草稿时同一个按钮切换为发送箭头，点按加入本机排队后变回停止方块。四项点击后打开底部选择
   弹层；已打开的对话只显示当前会话的模型与权限。新对话默认在设置的“新对话默认”页管理。
-- 对话选项图标直接采用电脑端 DSH 客户端的矢量路径（`ui/DshGlyphs.ets`，16×16 视口），
-  由 ArkUI `Shape/Path` 按 App 主题描边或填充：权限四种盾牌（勾、铅笔、感叹号、A）、
-  打开的文件夹与预设三节点图标。文件夹图标在所有表示工作区的位置统一使用（侧栏工作区
+- 对话选项小图标的 SVG 源在 `DSHA-Image/icons/`（16×16 视口，图形来自电脑端 DSH
+  客户端），由 `DSHA-Image/scripts/export-glyphs.py` 生成主仓库的 `ui/DshGlyphs.ets`；
+  主项目不手工修改路径。App 用 ArkUI `Shape/Path` 按主题描边或填充：权限四种盾牌（勾、
+  铅笔、感叹号、A）、打开的文件夹与预设三节点图标。文件夹图标在所有表示工作区的位置统一使用（侧栏工作区
   标题、工作区拖拽预览、工作区选择器及选项、默认工作区设置项与归档工作区菜单）；模型与
-  推理等级入口和预设模式弹层内不显示图标，各入口没有下拉箭头。
-- 应用图标由新版 [HDSHA 矢量源](assets/hdsha-app-icon.svg)（Light）与
-  [Dark 源](assets/hdsha-app-icon-dark.svg) 渲染；`app.json5` 的 `alternateIcons`
+  推理等级入口和预设模式弹层内不显示图标，各入口没有下拉箭头。菜单、搜索、编辑、删除、
+  置顶与箭头等系统符号由 HarmonyOS `SymbolGlyph` 提供，不在 DSHA-Image 中重绘。
+- 应用图标来自 `DSHA-Image/` 目录的 Light / Dark 矢量源
+  （`DSHA-Image/DSHA-Image.light.svg` / `DSHA-Image/DSHA-Image.dark.svg`）；`app.json5` 的 `alternateIcons`
   声明 Light/Dark 两个备用图标，设置页“应用图标”通过 `bundleManager.setAlternateIcon`
   切换桌面/应用列表图标，选择保存在本机。详见 [应用图标](app-icon.md)。
 - **空对话页插画**：没有消息、未运行且无实时正文/思考时，对话区可用区域中央显示
-  透明底 HDSHA 太阳与鲸鱼（160 × 168vp；深色 0.55 / 浅色 0.82 不透明度），替代该
+  透明底 DSHA-Image 太阳与鲸鱼（160 × 168vp；深色 0.55 / 浅色 0.82 不透明度），替代该
   分支原来的 `BrandMark` 与“想从哪里开始？”标题；`BrandMark` Builder 继续由启动/
   配对页使用。空态新对话草稿在插画下方 8vp 显示 `NewChatSelectors`（工作区/预设），
   插画与入口由同一个居中 `Column` 作为一组布局；仅有 `activeSessionId` 为空的草稿显示
   入口。`dark()` 选择对应主题的 PNG；对话区仍使用原主题画布，不铺整页背景，也不添加
   底板、边框或阴影。有消息或生成中时不渲染插画。详见
   [对话空态插画](chat-artwork.md)。
+- **图像素材目录 DSHA-Image**：`DSHA-Image/` 是主仓库内的图像素材目录，负责应用图标、
+  空对话插画与后续图像任务的矢量源、预览和版本记录。所有应用图标的源文件与设计迭代都
+  集中在 `DSHA-Image/`，其他位置不保留矢量源副本，只在 `app/` 打包运行所需 PNG 并保留
+  图标切换/集成代码。更新图像时修改该目录中的源、导出运行 PNG，并随主仓库一起提交。
+  文档与设置页说明中的图像品牌统一为 DSHA-Image，应用启动器显示名仍为 DSHA。
 - **可调分栏宽度**：宽屏（`viewportWidth ≥ 840vp`）时根 `Stack` 在侧栏与对话页的
   边界叠加 `PaneResizer`：16vp 透明命中区不占布局宽度；空闲时不渲染可见子节点，
   只有 `Sidebar` 原有的 1vp 主题分界线；`resizingPane` 为真时才在中央显示

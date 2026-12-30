@@ -507,9 +507,9 @@ struct Index {
 
   private emptyChatArtwork(): Resource {
     if (this.dark()) {
-      return $r('app.media.hdsha_chat_dark')
+      return $r('app.media.dsha_image_chat_dark')
     }
-    return $r('app.media.hdsha_chat_light')
+    return $r('app.media.dsha_image_chat_light')
   }
 
   private emptyChatArtworkOpacity(): number {
@@ -7771,7 +7771,7 @@ struct Index {
             .height(168)
             .objectFit(ImageFit.Contain)
             .opacity(this.emptyChatArtworkOpacity())
-            .accessibilityText('HDSHA')
+            .accessibilityText('DSHA-Image')
           if (this.activeSessionId.length === 0) {
             this.NewChatSelectors()
           }
@@ -9817,7 +9817,7 @@ struct Index {
         (this.online ? this.t('在线', 'Online') : this.t('离线', 'Offline'))
     }
     if (kind === 'version') {
-    return '0.7.0-alpha.16'
+    return '0.7.0-alpha.17'
     }
     if (kind === 'models') {
       if (!this.modelsLoaded) {
@@ -12081,8 +12081,8 @@ struct Index {
       this.SettingsHeader('应用图标', 'App icon', 'back')
       Scroll() {
         Column() {
-          Text(this.t('应用图标由 HDSHA 提供，可选择 Light 或 Dark。',
-            'The app icon comes from HDSHA. Choose Light or Dark.'))
+          Text(this.t('应用图标由 DSHA-Image 提供，可选择 Light 或 Dark。',
+            'The app icon comes from DSHA-Image. Choose Light or Dark.'))
             .fontSize(this.fs(13))
             .lineHeight(this.fs(20))
             .fontColor(this.pal().textSecondary)
