@@ -182,6 +182,7 @@ struct Index {
   @State showSidebar: boolean = true
   @State sidebarCanScrollUp: boolean = false
   @State sidebarCanScrollDown: boolean = false
+  @State sessionRowHeight: number = 48
   @State viewportWidth: number = 0
   @State sidebarWidth: number = SIDEBAR_DEFAULT_WIDTH
   @State resizingPane: boolean = false
@@ -351,6 +352,9 @@ struct Index {
   private scroller: Scroller = new Scroller()
   private sidebarListTop: number = 0
   private sidebarListBottom: number = 0
+  private sidebarScrollOffset: number = 0
+  private sidebarScrollContentHeight: number = 0
+  private sidebarScrollViewportHeight: number = 0
   private rowMenuTops: Map<string, number> = new Map<string, number>()
   private dotClickKey: string = ''
   private pressTimer: number = -1
@@ -5612,6 +5616,12 @@ struct Index {
     return parseFloat(area.globalPosition.y.toString())
   }
 
+  private updateSidebarScrollState(): void {
+    const maxOffset: number = Math.max(0, this.sidebarScrollContentHeight - this.sidebarScrollViewportHeight)
+    this.sidebarCanScrollUp = this.sidebarScrollOffset > 0.5
+    this.sidebarCanScrollDown = maxOffset > 0.5 && this.sidebarScrollOffset < maxOffset - 0.5
+  }
+
   private openRowMenu(row: SessionListRow): void {
     if (row.kind === 'ungrouped' || (row.kind === 'workspace' && row.workspaceId.length === 0)) {
       return
@@ -6783,6 +6793,12 @@ struct Index {
       : { radius: 0, color: '#00000000', offsetX: 0, offsetY: 0 })
     .zIndex(this.draggingRowKey === row.key ? 3 : 0)
     .animation({ duration: 160, curve: Curve.EaseOut })
+    .onAreaChange((oldValue: Area, newValue: Area) => {
+      const height: number = parseFloat(newValue.height.toString())
+      if (height > 0 && Math.abs(height - this.sessionRowHeight) > 0.2) {
+        this.sessionRowHeight = height
+      }
+    })
     .onTouch((event: TouchEvent) => {
       if (event.type === TouchType.Down) {
         if (event.touches.length > 0) {
@@ -6891,61 +6907,85 @@ struct Index {
 
       if (this.sessionRows(this.collapsedWorkspaceKeys).length > 0) {
         Stack({ alignContent: Alignment.TopStart }) {
-          List() {
+          Scroll() {
+            Column() {
             ForEach(this.sessionGroups(this.collapsedWorkspaceKeys), (group: SessionListGroup) => {
-              ListItemGroup() {
+              Column() {
                 if (group.header !== null) {
-                  ListItem() {
-                    this.SidebarGroupRow(this.groupHeaderRow(group))
+                  this.SidebarGroupRow(this.groupHeaderRow(group))
+                }
+                if (group.sessions.length > 0) {
+                  if (this.dragReorderEnabled() && group.header !== null) {
+                    List() {
+                      ForEach(group.sessions, (row: SessionListRow) => {
+                        ListItem() {
+                          this.SidebarSessionRow(row)
+                        }
+                      }, (row: SessionListRow): string => this.sidebarDragNonce + ':' + group.key + ':' +
+                        this.sessionListKey(row, this.collapsedWorkspaceKeys))
+                        .onMove(
+                          (from: number, to: number): void => {
+                            this.handleGroupDrag(group.key, from, to)
+                          },
+                          {
+                            onLongPress: (index: number): void => {
+                              this.onGroupDragLongPress(group.key, index)
+                            },
+                            onDragStart: (index: number): void => {
+                              this.onGroupDragStart(group.key, index)
+                            },
+                            onDrop: (index: number): void => {
+                              this.onGroupDragDrop(group.key, index)
+                            }
+                          }
+                        )
+                    }
+                    .width('100%')
+                    .height(group.sessions.length * this.sessionRowHeight)
+                    .enableScrollInteraction(false)
+                    .scrollBar(BarState.Off)
+                    .edgeEffect(EdgeEffect.None)
+                  } else {
+                    List() {
+                      ForEach(group.sessions, (row: SessionListRow) => {
+                        ListItem() {
+                          this.SidebarSessionRow(row)
+                        }
+                      }, (row: SessionListRow): string => this.sidebarDragNonce + ':' + group.key + ':' +
+                        this.sessionListKey(row, this.collapsedWorkspaceKeys))
+                    }
+                    .width('100%')
+                    .height(group.sessions.length * this.sessionRowHeight)
+                    .enableScrollInteraction(false)
+                    .scrollBar(BarState.Off)
+                    .edgeEffect(EdgeEffect.None)
                   }
                 }
-                if (this.dragReorderEnabled() && group.header !== null) {
-                  ForEach(group.sessions, (row: SessionListRow) => {
-                    ListItem() {
-                      this.SidebarSessionRow(row)
-                    }
-                  }, (row: SessionListRow): string => this.sidebarDragNonce + ':' + group.key + ':' +
-                    this.sessionListKey(row, this.collapsedWorkspaceKeys))
-                    .onMove(
-                      (from: number, to: number): void => {
-                        this.handleGroupDrag(group.key, from, to)
-                      },
-                      {
-                        onLongPress: (index: number): void => {
-                          this.onGroupDragLongPress(group.key, index)
-                        },
-                        onDragStart: (index: number): void => {
-                          this.onGroupDragStart(group.key, index)
-                        },
-                        onDrop: (index: number): void => {
-                          this.onGroupDragDrop(group.key, index)
-                        }
-                      }
-                    )
-                } else {
-                  ForEach(group.sessions, (row: SessionListRow) => {
-                    ListItem() {
-                      this.SidebarSessionRow(row)
-                    }
-                  }, (row: SessionListRow): string => this.sidebarDragNonce + ':' + group.key + ':' +
-                    this.sessionListKey(row, this.collapsedWorkspaceKeys))
-                }
               }
+              .width('100%')
             }, (group: SessionListGroup): string => group.key + ':' + this.sessionGroupMode)
+            }
+            .width('100%')
+            .padding({ left: 8, right: 8 })
+            .onAreaChange((oldValue: Area, newValue: Area) => {
+              this.sidebarScrollContentHeight = parseFloat(newValue.height.toString())
+              this.updateSidebarScrollState()
+            })
           }
           .width('100%')
           .height('100%')
-          .padding({ left: 8, right: 8 })
           .scrollBar(BarState.Off)
           .edgeEffect(EdgeEffect.Spring)
-          .onScrollIndex((first: number, last: number) => {
-            this.sidebarCanScrollUp = first > 0
-            this.sidebarCanScrollDown = last < this.sessionRows(this.collapsedWorkspaceKeys).length - 1
+          .onScroll((xOffset: number, yOffset: number) => {
+            this.sidebarScrollOffset = yOffset
+            this.updateSidebarScrollState()
           })
           .onAreaChange((oldValue: Area, newValue: Area) => {
             const top: number = this.areaGlobalTop(newValue)
             this.sidebarListTop = top
             this.sidebarListBottom = top + parseFloat(newValue.height.toString())
+            this.sidebarScrollViewportHeight = parseFloat(newValue.height.toString())
+            this.updateSidebarScrollState()
           })
 
           Column() {
@@ -8810,7 +8850,7 @@ struct Index {
         (this.online ? this.t('在线', 'Online') : this.t('离线', 'Offline'))
     }
     if (kind === 'version') {
-    return '0.7.0-alpha.10'
+    return '0.7.0-alpha.11'
     }
     if (kind === 'models') {
       if (!this.modelsLoaded) {

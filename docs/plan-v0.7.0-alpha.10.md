@@ -10,10 +10,13 @@ App `0.7.0-alpha.10`（versionCode 7000010）；网关 `0.7.0-alpha.10`。
 ## 调整
 
 - 侧栏数据按工作区抽象为 `SessionListGroup { key, header, sessions }`。
-- `List` 中每个工作区渲染为一个 `ListItemGroup`：
-  - 工作区行（或“未分组”行）是组内的普通 `ListItem`，不参与 `ForEach.onMove`；
-  - 该工作区的对话行只放在所属组的 `ForEach.onMove` 中；
-  - ArkUI 原生拖拽不支持跨 `ListItemGroup`，因此对话行结构上无法进入其他工作区。
+- 侧栏改为外层 `Scroll` + 每个工作区一个独立 `List`：
+  - 工作区行（或“未分组”行）放在该 `List` 外，作为父级；
+  - 该工作区的对话行只放在所属 `List` 的 `ForEach.onMove` 中；
+  - 原生拖拽只在该 `List` 内生效，因此对话行结构上无法进入其他工作区；
+  - `List` 高度按对话行数计算并禁用自身滚动，外层 `Scroll` 负责整个侧栏滚动。
+- `List` 上下各加半行 `contentStartOffset` / `contentEndOffset` 作为半行边界缓冲；
+  排序目标夹紧到允许区域边缘，松手保留在边界行，未松手拖回可继续移动。
 - 组内仍按置顶/非置顶状态夹紧；松手保留在边界行，不再恢复拖拽前顺序；未松手拖回允许
   区域可以继续移动。
 - 不改变原生 `ForEach.onMove` 的浮起、跟随、让位、自动滚动与回弹动画，不使用自绘浮层。
