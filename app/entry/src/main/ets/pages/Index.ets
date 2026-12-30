@@ -47,6 +47,7 @@ import {
   PendingImage,
   PermissionOption,
   PluginBundleInfo,
+  PluginBuiltinInfo,
   PluginBundleUpdateResponse,
   PreferenceEntry,
   PreferenceUpdateRequest,
@@ -151,6 +152,9 @@ struct Index {
   @State selectedSessionIds: string[] = []
   @State selectionBusy: boolean = false
   @State draggingRowKey: string = ''
+  @State dragOverlayVisible: boolean = false
+  @State dragOverlayY: number = 0
+  @State dragOverlayReturning: boolean = false
   @State rowMenuKey: string = ''
   @State rowMenuAbove: boolean = false
   @State rowMenuKind: string = ''
@@ -227,6 +231,7 @@ struct Index {
   @State settingsModelPopupPage: string = 'main'
   @State auxModelPopupVisible: boolean = false
   @State pluginBundles: PluginBundleInfo[] = []
+  @State pluginBuiltins: PluginBuiltinInfo[] = []
   @State pluginsLoading: boolean = false
   @State pluginsLoaded: boolean = false
   @State pluginsError: string = ''
@@ -349,6 +354,8 @@ struct Index {
   private sidebarListTop: number = 0
   private sidebarListBottom: number = 0
   private rowMenuTops: Map<string, number> = new Map<string, number>()
+  private rowTops: Map<string, number> = new Map<string, number>()
+  private rowHeights: Map<string, number> = new Map<string, number>()
   private dotClickKey: string = ''
   private pressTimer: number = -1
   private pressKey: string = ''
@@ -371,6 +378,19 @@ struct Index {
   private modelPinFingerprint: string = ''
   private modelPinPublicKey: string = ''
   private modelPinLoaded: boolean = false
+  private dragOriginOrder: string[] = []
+  private dragAllowedStart: number = -1
+  private dragAllowedEnd: number = -1
+  private dragRawTarget: number = -1
+  private dragStartIndex: number = -1
+  private dragCurrentTarget: number = -1
+  private dragAllowedTop: number = 0
+  private dragAllowedBottom: number = 0
+  private dragStep: number = 0
+  private dragRowHeight: number = 0
+  private dragGrabOffset: number = 0
+  private dragRowSnapshot: SessionListRow | null = null
+  private dragEndTimer: number = -1
   private approvalPollTimer: number = -1
   private approvalPolling: boolean = false
 
@@ -834,6 +854,7 @@ struct Index {
     try {
       const response = await this.client.listPlugins()
       this.pluginBundles = response.bundles !== undefined ? response.bundles : []
+      this.pluginBuiltins = response.builtin !== undefined ? response.builtin : []
       this.pluginsLoaded = true
     } catch (e) {
       this.pluginsError = this.t('无法读取插件列表：', 'Could not load plugins: ') +
@@ -843,7 +864,7 @@ struct Index {
     }
   }
 
-  private pluginBundlesByKind(official: boolean, experimental: boolean): PluginBundleInfo[] {
+  private pluginBundlesByOfficial(official: boolean): PluginBundleInfo[] {
     const result: PluginBundleInfo[] = []
     for (let i: number = 0; i < this.pluginBundles.length; i++) {
       const bundle: PluginBundleInfo = this.pluginBundles[i]
@@ -851,12 +872,17 @@ struct Index {
       if (isOfficial !== official) {
         continue
       }
-      if (official && (bundle.experimental === true) !== experimental) {
-        continue
-      }
       result.push(bundle)
     }
     return result
+  }
+
+  private pluginBuiltinTitle(item: PluginBuiltinInfo): string {
+    const language: string = this.resolvedLanguage()
+    if (language === 'zh') {
+      return item.titleZh !== undefined ? item.titleZh : item.id
+    }
+    return item.titleEn !== undefined ? item.titleEn : (item.titleZh !== undefined ? item.titleZh : item.id)
   }
 
   private pluginBundleTitle(bundle: PluginBundleInfo): string {
@@ -1933,6 +1959,7 @@ struct Index {
     const ok: boolean = await this.runModelAction(JSON.stringify(payload))
     this.modelAuxSaving = false
     if (ok) {
+      this.clearAuxPending()
       if (this.auxModelPopupVisible) {
         this.auxModelPopupVisible = false
       } else {
@@ -1940,6 +1967,52 @@ struct Index {
       }
       this.modelActionMessage = this.t('辅助模型已保存', 'Auxiliary model saved')
     }
+  }
+
+  private clearAuxPending(): void {
+    this.modelAuxPendingProvider = ''
+    this.modelAuxPendingModel = ''
+    this.modelAuxPendingEfforts = []
+  }
+
+  private chooseAuxiliaryModel(provider: string, modelId: string): void {
+    if (this.modelAuxSaving) {
+      return
+    }
+    const efforts: ModelReasoningEffort[] = this.modelEffortsFor(provider, modelId)
+    if (efforts.length > 0) {
+      this.modelAuxPendingProvider = provider
+      this.modelAuxPendingModel = modelId
+      this.modelAuxPendingEfforts = efforts
+      return
+    }
+    this.saveAuxiliary({ provider: provider, model: modelId })
+  }
+
+  private chooseAuxiliaryEffort(effort: string): void {
+    if (this.modelAuxSaving || this.modelAuxPendingProvider.length === 0 ||
+      this.modelAuxPendingModel.length === 0) {
+      return
+    }
+    this.saveAuxiliary({
+      provider: this.modelAuxPendingProvider,
+      model: this.modelAuxPendingModel,
+      reasoningEffort: effort
+    })
+  }
+
+  private auxEffortIs(effort: string): boolean {
+    const value: string | ModelSelection | undefined = this.modelAuxiliary.value
+    if (value === undefined || typeof value === 'string') {
+      return false
+    }
+    const selection: ModelSelection = value as ModelSelection
+    if (selection.provider !== this.modelAuxPendingProvider ||
+      selection.model !== this.modelAuxPendingModel) {
+      return false
+    }
+    const selected: string = selection.reasoningEffort !== undefined ? selection.reasoningEffort : ''
+    return selected === effort
   }
 
   private async refreshDevices(): Promise<void> {
@@ -2127,6 +2200,8 @@ struct Index {
       }
       this.closeRowMenu()
       this.rowMenuTops.clear()
+      this.rowTops.clear()
+      this.rowHeights.clear()
       this.dotClickKey = ''
       this.syncActiveSessionAfterMutation()
       await this.loadConversationOptions()
@@ -5011,30 +5086,12 @@ struct Index {
     return rows[index]
   }
 
-  private onRowDragLongPress(index: number): void {
-    if (!this.dragReorderEnabled()) {
-      return
-    }
-    const row: SessionListRow | undefined = this.rowAtDragIndex(index)
-    if (row !== undefined && row.kind === 'session' && !row.archived) {
-      this.draggingRowKey = row.key
-    }
-  }
-
-  private onRowDragStart(index: number): void {
-    this.onRowDragLongPress(index)
-  }
-
-  private onRowDragDrop(index: number): void {
-    this.draggingRowKey = ''
-  }
-
   private sameDragRun(anchor: SessionListRow, candidate: SessionListRow): boolean {
     if (candidate.kind !== 'session' || candidate.archived ||
       candidate.pinned !== anchor.pinned) {
       return false
     }
-    return this.sessionGroupMode === 'flat' || candidate.workspaceId === anchor.workspaceId
+    return candidate.workspaceId === anchor.workspaceId
   }
 
   private handleManualDrag(fromIndex: number, toIndex: number): void {
@@ -5042,8 +5099,7 @@ struct Index {
       return
     }
     const rows: SessionListRow[] = this.sessionRows(this.collapsedWorkspaceKeys)
-    if (fromIndex < 0 || fromIndex >= rows.length || toIndex < 0 || toIndex >= rows.length ||
-      fromIndex === toIndex) {
+    if (fromIndex < 0 || fromIndex >= rows.length) {
       return
     }
     const source: SessionListRow = rows[fromIndex]
@@ -5058,9 +5114,7 @@ struct Index {
     while (end < rows.length && this.sameDragRun(source, rows[end])) {
       end++
     }
-    if (toIndex < start || toIndex >= end) {
-      this.draggingRowKey = ''
-      this.sidebarDragNonce++
+    if (toIndex < start || toIndex >= end || fromIndex === toIndex) {
       return
     }
     const beforeIds: string[] = []
@@ -5089,6 +5143,164 @@ struct Index {
     this.store.setString('sessionManualOrder', JSON.stringify(order))
   }
 
+  private startCustomDrag(row: SessionListRow, x: number, y: number): void {
+    if (!this.dragReorderEnabled() || row.kind !== 'session' || row.archived) {
+      return
+    }
+    if (this.dragEndTimer >= 0) {
+      clearTimeout(this.dragEndTimer)
+      this.dragEndTimer = -1
+    }
+    const rows: SessionListRow[] = this.sessionRows(this.collapsedWorkspaceKeys)
+    let index: number = -1
+    for (let i: number = 0; i < rows.length; i++) {
+      if (rows[i].key === row.key) {
+        index = i
+        break
+      }
+    }
+    if (index < 0) {
+      return
+    }
+    const top: number | undefined = this.rowTops.get(row.key)
+    const height: number | undefined = this.rowHeights.get(row.key)
+    if (top === undefined || height === undefined || height <= 0) {
+      return
+    }
+    let start: number = index
+    while (start > 0 && this.sameDragRun(row, rows[start - 1])) {
+      start--
+    }
+    let end: number = index + 1
+    while (end < rows.length && this.sameDragRun(row, rows[end])) {
+      end++
+    }
+    const firstTop: number | undefined = this.rowTops.get(rows[start].key)
+    const lastTop: number | undefined = this.rowTops.get(rows[end - 1].key)
+    if (firstTop === undefined || lastTop === undefined) {
+      return
+    }
+    const secondTop: number | undefined = end - start > 1
+      ? this.rowTops.get(rows[start + 1].key) : undefined
+    this.dragRowSnapshot = row
+    this.draggingRowKey = row.key
+    this.dragOriginOrder = this.manualSessionOrder.slice()
+    this.dragStartIndex = index
+    this.dragCurrentTarget = index
+    this.dragAllowedStart = start
+    this.dragAllowedEnd = end
+    this.dragAllowedTop = firstTop
+    this.dragAllowedBottom = lastTop + height
+    this.dragRowHeight = height
+    this.dragStep = secondTop !== undefined ? secondTop - firstTop : height
+    if (this.dragStep <= 0) {
+      this.dragStep = height
+    }
+    this.dragGrabOffset = y - top
+    this.dragRawTarget = index
+    this.dragOverlayReturning = false
+    this.dragOverlayY = top - this.sidebarListTop
+    this.dragOverlayVisible = true
+    this.longPressOpenedKey = row.key
+  }
+
+  private moveCustomDrag(row: SessionListRow, x: number, y: number): void {
+    if (!this.dragOverlayVisible || this.draggingRowKey !== row.key ||
+      this.dragOriginOrder.length === 0) {
+      return
+    }
+    const maxTop: number = this.dragAllowedBottom - this.dragRowHeight
+    const rawTop: number = y - this.dragGrabOffset
+    const clampedTop: number = Math.max(this.dragAllowedTop, Math.min(maxTop, rawTop))
+    this.dragOverlayY = clampedTop - this.sidebarListTop
+    this.dragRawTarget = this.dragAllowedStart +
+      Math.round((rawTop - this.dragAllowedTop) / this.dragStep)
+    const target: number = Math.max(this.dragAllowedStart,
+      Math.min(this.dragAllowedEnd - 1, this.dragRawTarget))
+    if (target === this.dragCurrentTarget) {
+      return
+    }
+    const rows: SessionListRow[] = this.sessionRows(this.collapsedWorkspaceKeys)
+    let current: number = -1
+    for (let i: number = 0; i < rows.length; i++) {
+      if (rows[i].key === row.key) {
+        current = i
+        break
+      }
+    }
+    if (current < 0) {
+      return
+    }
+    this.dragCurrentTarget = target
+    this.handleManualDrag(current, target)
+  }
+
+  private endCustomDrag(cancel: boolean): void {
+    if (!this.dragOverlayVisible || this.draggingRowKey.length === 0) {
+      return
+    }
+    const key: string = this.draggingRowKey
+    const outside: boolean = cancel || this.dragRawTarget < this.dragAllowedStart ||
+      this.dragRawTarget >= this.dragAllowedEnd
+    let finalTop: number = this.dragAllowedTop +
+      (this.dragCurrentTarget - this.dragAllowedStart) * this.dragStep
+    if (outside) {
+      const order: string[] = this.dragOriginOrder.slice()
+      if (order.length > 0) {
+        this.manualSessionOrder = order
+        this.store.setString('sessionManualOrder', JSON.stringify(order))
+      }
+      finalTop = this.dragAllowedTop + (this.dragStartIndex - this.dragAllowedStart) * this.dragStep
+    }
+    this.dragOverlayReturning = true
+    this.dragOverlayY = finalTop - this.sidebarListTop
+    this.longPressOpenedKey = key
+    if (this.dragEndTimer >= 0) {
+      clearTimeout(this.dragEndTimer)
+    }
+    this.dragEndTimer = setTimeout(() => {
+      this.dragEndTimer = -1
+      this.draggingRowKey = ''
+      this.dragOverlayVisible = false
+      this.dragOverlayReturning = false
+      this.dragOriginOrder = []
+      this.dragRowSnapshot = null
+      this.dragAllowedStart = -1
+      this.dragAllowedEnd = -1
+      this.dragStartIndex = -1
+      this.dragCurrentTarget = -1
+      this.dragRawTarget = -1
+      this.clearRowLongPress()
+    }, 220)
+  }
+
+  private clearCustomDrag(): void {
+    if (this.dragEndTimer >= 0) {
+      clearTimeout(this.dragEndTimer)
+      this.dragEndTimer = -1
+    }
+    this.draggingRowKey = ''
+    this.dragOverlayVisible = false
+    this.dragOverlayReturning = false
+    this.dragOriginOrder = []
+    this.dragRowSnapshot = null
+    this.dragAllowedStart = -1
+    this.dragAllowedEnd = -1
+    this.dragStartIndex = -1
+    this.dragCurrentTarget = -1
+    this.dragRawTarget = -1
+  }
+
+  private dragOverlayRow(): SessionListRow {
+    if (this.dragRowSnapshot !== null) {
+      return this.dragRowSnapshot
+    }
+    return {
+      key: '', kind: '', title: '', depth: 0, sessionId: '', workspaceId: '',
+      running: false, updatedAt: 0, archived: false, pinned: false
+    }
+  }
+
   private resetSidebarModes(): void {
     this.clearRowLongPress()
     this.closeRowMenu()
@@ -5097,7 +5309,7 @@ struct Index {
     this.editMode = false
     this.selectedSessionIds = []
     this.selectionBusy = false
-    this.draggingRowKey = ''
+    this.clearCustomDrag()
     try {
       this.getUIContext().getFocusController().clearFocus()
     } catch (e) {
@@ -5110,7 +5322,7 @@ struct Index {
     this.editMode = false
     this.selectedSessionIds = []
     this.selectionBusy = false
-    this.draggingRowKey = ''
+    this.clearCustomDrag()
     this.searching = true
     setTimeout(() => {
       if (this.searching) {
@@ -5138,7 +5350,7 @@ struct Index {
     this.searching = false
     this.selectedSessionIds = []
     this.selectionBusy = false
-    this.draggingRowKey = ''
+    this.clearCustomDrag()
     this.editMode = true
     try {
       this.getUIContext().getFocusController().clearFocus()
@@ -5152,7 +5364,7 @@ struct Index {
     }
     this.editMode = false
     this.selectedSessionIds = []
-    this.draggingRowKey = ''
+    this.clearCustomDrag()
   }
 
   private sessionSelected(sessionId: string): boolean {
@@ -5241,7 +5453,7 @@ struct Index {
         return
       }
     }
-    this.draggingRowKey = ''
+    this.clearCustomDrag()
     this.selectionBusy = true
     try {
       const result: SessionActionResponse = await this.client.updateSessionFlags(action, targets)
@@ -5464,7 +5676,26 @@ struct Index {
   private beginRowLongPress(row: SessionListRow, x: number, y: number): void {
     this.clearRowLongPress()
     this.longPressOpenedKey = ''
-    if (this.editMode || this.selectionBusy || this.rowActionBusy || this.showSettings ||
+    if (this.editMode) {
+      if (!this.dragReorderEnabled() || row.kind !== 'session' || row.archived) {
+        return
+      }
+      this.pressKey = row.key
+      this.pressRow = row
+      this.pressX = x
+      this.pressY = y
+      this.pressTimer = setTimeout(() => {
+        this.pressTimer = -1
+        const pressed: SessionListRow | null = this.pressRow
+        this.pressKey = ''
+        this.pressRow = null
+        if (pressed !== null && this.editMode && this.dragReorderEnabled()) {
+          this.startCustomDrag(pressed, this.pressX, this.pressY)
+        }
+      }, 360)
+      return
+    }
+    if (this.selectionBusy || this.rowActionBusy || this.showSettings ||
       this.rowMenuKey.length > 0) {
       return
     }
@@ -6493,6 +6724,19 @@ struct Index {
   }
 
   @Builder
+  DragOverlay() {
+    Column() {
+      this.SidebarSessionRow(this.dragOverlayRow())
+    }
+    .width('100%')
+    .padding({ left: 8, right: 8 })
+    .position({ x: 0, y: this.dragOverlayY })
+    .hitTestBehavior(HitTestMode.None)
+    .zIndex(20)
+    .animation({ duration: this.dragOverlayReturning ? 200 : 0, curve: Curve.EaseOut })
+  }
+
+  @Builder
   SidebarGroupRow(row: SessionListRow) {
     Row() {
       Stack({ alignContent: Alignment.Center }) {
@@ -6694,6 +6938,12 @@ struct Index {
       : { radius: 0, color: '#00000000', offsetX: 0, offsetY: 0 })
     .zIndex(this.draggingRowKey === row.key ? 3 : 0)
     .animation({ duration: 160, curve: Curve.EaseOut })
+    .onAreaChange((oldValue: Area, newValue: Area) => {
+      const top: number = this.areaGlobalTop(newValue)
+      const height: number = parseFloat(newValue.height.toString())
+      this.rowTops.set(row.key, top)
+      this.rowHeights.set(row.key, height)
+    })
     .onTouch((event: TouchEvent) => {
       if (event.type === TouchType.Down) {
         if (event.touches.length > 0) {
@@ -6701,12 +6951,17 @@ struct Index {
         }
       } else if (event.type === TouchType.Move) {
         if (event.touches.length > 0) {
-          this.moveRowLongPress(row, event.touches[0].windowX, event.touches[0].windowY)
+          if (this.dragOverlayVisible && this.draggingRowKey === row.key) {
+            this.moveCustomDrag(row, event.touches[0].windowX, event.touches[0].windowY)
+          } else {
+            this.moveRowLongPress(row, event.touches[0].windowX, event.touches[0].windowY)
+          }
         }
       } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
-        this.clearRowLongPress()
-        if (this.editMode) {
-          this.draggingRowKey = ''
+        if (this.dragOverlayVisible && this.draggingRowKey === row.key) {
+          this.endCustomDrag(event.type === TouchType.Cancel)
+        } else {
+          this.clearRowLongPress()
         }
       }
     })
@@ -6715,11 +6970,11 @@ struct Index {
         this.dotClickKey = ''
         return
       }
-      if (this.editMode) {
-        this.toggleSessionSelected(row.sessionId)
+      if (this.consumeLongPressClick(row)) {
         return
       }
-      if (this.consumeLongPressClick(row)) {
+      if (this.editMode) {
+        this.toggleSessionSelected(row.sessionId)
         return
       }
       if (this.isSessionArchived(row.sessionId)) {
@@ -6803,47 +7058,22 @@ struct Index {
       if (this.sessionRows(this.collapsedWorkspaceKeys).length > 0) {
         Stack({ alignContent: Alignment.TopStart }) {
           List() {
-            if (this.dragReorderEnabled()) {
-              ForEach(this.sessionRows(this.collapsedWorkspaceKeys), (row: SessionListRow) => {
-                ListItem() {
-                  if (row.kind === 'workspace' || row.kind === 'ungrouped') {
-                    this.SidebarGroupRow(row)
-                  } else {
-                    this.SidebarSessionRow(row)
-                  }
+            ForEach(this.sessionRows(this.collapsedWorkspaceKeys), (row: SessionListRow) => {
+              ListItem() {
+                if (row.kind === 'workspace' || row.kind === 'ungrouped') {
+                  this.SidebarGroupRow(row)
+                } else {
+                  this.SidebarSessionRow(row)
                 }
-              }, (row: SessionListRow): string => this.sidebarDragNonce + ':' + this.sessionListKey(row, this.collapsedWorkspaceKeys))
-                .onMove(
-                  (from: number, to: number): void => {
-                    this.handleManualDrag(from, to)
-                  },
-                  {
-                    onLongPress: (index: number): void => {
-                      this.onRowDragLongPress(index)
-                    },
-                    onDragStart: (index: number): void => {
-                      this.onRowDragStart(index)
-                    },
-                    onDrop: (index: number): void => {
-                      this.onRowDragDrop(index)
-                    }
-                  }
-                )
-            } else {
-              ForEach(this.sessionRows(this.collapsedWorkspaceKeys), (row: SessionListRow) => {
-                ListItem() {
-                  if (row.kind === 'workspace' || row.kind === 'ungrouped') {
-                    this.SidebarGroupRow(row)
-                  } else {
-                    this.SidebarSessionRow(row)
-                  }
-                }
-              }, (row: SessionListRow): string => this.sidebarDragNonce + ':' + this.sessionListKey(row, this.collapsedWorkspaceKeys))
-            }
+              }
+              .opacity(this.draggingRowKey.length > 0 && row.kind === 'session' &&
+                row.key === this.draggingRowKey ? 0 : 1)
+            }, (row: SessionListRow): string => this.sidebarDragNonce + ':' + this.sessionListKey(row, this.collapsedWorkspaceKeys))
           }
           .width('100%')
           .height('100%')
           .padding({ left: 8, right: 8 })
+          .enableScrollInteraction(this.draggingRowKey.length === 0)
           .scrollBar(BarState.Off)
           .edgeEffect(EdgeEffect.Spring)
           .onScrollIndex((first: number, last: number) => {
@@ -6886,6 +7116,9 @@ struct Index {
           .height('100%')
           .justifyContent(FlexAlign.SpaceBetween)
           .hitTestBehavior(HitTestMode.None)
+          if (this.dragOverlayVisible && this.editMode && this.dragRowSnapshot !== null) {
+            this.DragOverlay()
+          }
         }
         .width('100%')
         .layoutWeight(1)
@@ -8108,64 +8341,130 @@ struct Index {
   }
 
   @Builder
+  AuxEffortRow(effort: string, label: string) {
+    Row() {
+      Text(label)
+        .fontSize(this.fs(14))
+        .fontColor(this.pal().text)
+        .layoutWeight(1)
+      if (this.auxEffortIs(effort)) {
+        this.AppIcon('check', 16, 'accent')
+      }
+    }
+    .width('100%')
+    .padding({ left: 14, right: 14, top: 11, bottom: 11 })
+    .backgroundColor(this.auxEffortIs(effort) ? this.pal().accentSoft : '#00000000')
+    .enabled(!this.modelAuxSaving)
+    .onClick(() => {
+      this.chooseAuxiliaryEffort(effort)
+    })
+  }
+
+  @Builder
   AuxModelPopup() {
     Column() {
-      Scroll() {
-        Column() {
-          Row() {
-            Text(this.t('自动选择', 'Automatic'))
-              .fontSize(this.fs(14))
-              .fontColor(this.pal().text)
-              .layoutWeight(1)
-            if (typeof this.modelAuxiliary.value === 'string' || this.modelAuxiliary.value === undefined) {
-              this.AppIcon('check', 16, 'accent')
+      if (this.modelAuxPendingProvider.length > 0) {
+        Scroll() {
+          Column() {
+            Row() {
+              Row() {
+                this.AppIcon('chevron_left', 16, 'secondary')
+                Text(this.t('返回', 'Back'))
+                  .fontSize(this.fs(13))
+                  .fontColor(this.pal().textSecondary)
+                  .margin({ left: 2 })
+              }
+              .padding({ left: 8, right: 10, top: 6, bottom: 6 })
+              .onClick(() => {
+                this.clearAuxPending()
+              })
+              Text(this.findModelName(this.modelAuxPendingProvider, this.modelAuxPendingModel))
+                .fontSize(this.fs(15))
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.pal().text)
+                .layoutWeight(1)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
             }
+            .width('100%')
+            .padding({ left: 6, right: 10, top: 6, bottom: 4 })
+            Text(this.t('选择这个辅助模型使用的思考强度。',
+              'Choose the reasoning effort for this auxiliary model.'))
+              .fontSize(this.fs(12))
+              .lineHeight(this.fs(18))
+              .fontColor(this.pal().textMuted)
+              .width('100%')
+              .padding({ left: 14, right: 14, top: 2, bottom: 6 })
+            this.AuxEffortRow('', this.t('默认', 'Default'))
+            ForEach(this.modelAuxPendingEfforts, (effort: ModelReasoningEffort) => {
+              this.AuxEffortRow(effort.id, effort.name)
+            }, (effort: ModelReasoningEffort): string => effort.id)
           }
           .width('100%')
-          .padding({ left: 14, right: 14, top: 11, bottom: 11 })
-          .backgroundColor((typeof this.modelAuxiliary.value === 'string' ||
-            this.modelAuxiliary.value === undefined) ? this.pal().accentSoft : '#00000000')
-          .onClick(() => {
-            this.saveAuxiliary('automatic')
-          })
-          ForEach(this.modelCatalog.groups !== undefined ? this.modelCatalog.groups as ModelProviderGroup[] : [],
-            (group: ModelProviderGroup) => {
-              Text(group.name)
-                .fontSize(this.fs(12))
-                .fontWeight(FontWeight.Medium)
-                .fontColor(this.pal().textMuted)
-                .width('100%')
-                .padding({ left: 14, top: 8, bottom: 4 })
-              ForEach(group.models !== undefined ? group.models as ModelCatalogModel[] : [],
-                (model: ModelCatalogModel) => {
-                  Row() {
-                    Text(model.name)
-                      .fontSize(this.fs(14))
-                      .fontColor(this.pal().text)
-                      .layoutWeight(1)
-                      .maxLines(1)
-                      .textOverflow({ overflow: TextOverflow.Ellipsis })
-                    if (this.auxSelectionIs(group.id, model.id)) {
-                      this.AppIcon('check', 16, 'accent')
-                    }
-                  }
-                  .width('100%')
-                  .padding({ left: 14, right: 14, top: 11, bottom: 11 })
-                  .backgroundColor(this.auxSelectionIs(group.id, model.id)
-                    ? this.pal().accentSoft : '#00000000')
-                  .onClick(() => {
-                    this.saveAuxiliary({ provider: group.id, model: model.id })
-                  })
-                }, (model: ModelCatalogModel): string => group.id + ':' + model.id)
-            }, (group: ModelProviderGroup): string => group.id)
+          .padding({ top: 2, bottom: 2 })
         }
         .width('100%')
-        .padding({ top: 2, bottom: 2 })
+        .constraintSize({ maxHeight: 420 })
+        .align(Alignment.Top)
+        .scrollBar(BarState.Off)
+      } else {
+        Scroll() {
+          Column() {
+            Row() {
+              Text(this.t('自动选择', 'Automatic'))
+                .fontSize(this.fs(14))
+                .fontColor(this.pal().text)
+                .layoutWeight(1)
+              if (typeof this.modelAuxiliary.value === 'string' || this.modelAuxiliary.value === undefined) {
+                this.AppIcon('check', 16, 'accent')
+              }
+            }
+            .width('100%')
+            .padding({ left: 14, right: 14, top: 11, bottom: 11 })
+            .backgroundColor((typeof this.modelAuxiliary.value === 'string' ||
+              this.modelAuxiliary.value === undefined) ? this.pal().accentSoft : '#00000000')
+            .onClick(() => {
+              this.saveAuxiliary('automatic')
+            })
+            ForEach(this.modelCatalog.groups !== undefined ? this.modelCatalog.groups as ModelProviderGroup[] : [],
+              (group: ModelProviderGroup) => {
+                Text(group.name)
+                  .fontSize(this.fs(12))
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(this.pal().textMuted)
+                  .width('100%')
+                  .padding({ left: 14, top: 8, bottom: 4 })
+                ForEach(group.models !== undefined ? group.models as ModelCatalogModel[] : [],
+                  (model: ModelCatalogModel) => {
+                    Row() {
+                      Text(model.name)
+                        .fontSize(this.fs(14))
+                        .fontColor(this.pal().text)
+                        .layoutWeight(1)
+                        .maxLines(1)
+                        .textOverflow({ overflow: TextOverflow.Ellipsis })
+                      if (this.auxSelectionIs(group.id, model.id)) {
+                        this.AppIcon('check', 16, 'accent')
+                      }
+                    }
+                    .width('100%')
+                    .padding({ left: 14, right: 14, top: 11, bottom: 11 })
+                    .backgroundColor(this.auxSelectionIs(group.id, model.id)
+                      ? this.pal().accentSoft : '#00000000')
+                    .onClick(() => {
+                      this.chooseAuxiliaryModel(group.id, model.id)
+                    })
+                  }, (model: ModelCatalogModel): string => group.id + ':' + model.id)
+              }, (group: ModelProviderGroup): string => group.id)
+          }
+          .width('100%')
+          .padding({ top: 2, bottom: 2 })
+        }
+        .width('100%')
+        .constraintSize({ maxHeight: 420 })
+        .align(Alignment.Top)
+        .scrollBar(BarState.Off)
       }
-      .width('100%')
-      .constraintSize({ maxHeight: 420 })
-      .align(Alignment.Top)
-      .scrollBar(BarState.Off)
     }
     .width('100%')
     .padding({ top: 6, bottom: 6 })
@@ -8652,7 +8951,7 @@ struct Index {
         (this.online ? this.t('在线', 'Online') : this.t('离线', 'Offline'))
     }
     if (kind === 'version') {
-    return '0.7.0-alpha.7'
+    return '0.7.0-alpha.8'
     }
     if (kind === 'models') {
       if (!this.modelsLoaded) {
@@ -9148,7 +9447,15 @@ struct Index {
     }
     const selection: ModelSelection = value as ModelSelection
     const name: string = this.findModelName(selection.provider, selection.model)
-    return selection.provider + ' · ' + (name.length > 0 ? name : selection.model)
+    let label: string = selection.provider + ' · ' + (name.length > 0 ? name : selection.model)
+    const effort: string = selection.reasoningEffort !== undefined ? selection.reasoningEffort : ''
+    if (effort.length > 0) {
+      const effortName: string = this.modelEffortName(selection.provider, selection.model, effort)
+      if (effortName.length > 0) {
+        label = label + ' · ' + effortName
+      }
+    }
+    return label
   }
 
   private findModelName(provider: string, model: string): string {
@@ -9170,16 +9477,16 @@ struct Index {
   }
 
   @Builder
-  PluginBundleSection(official: boolean, experimental: boolean, labelZh: string, labelEn: string) {
-    if (this.pluginBundlesByKind(official, experimental).length > 0) {
+  PluginBundleSection(official: boolean, labelZh: string, labelEn: string) {
+    if (this.pluginBundlesByOfficial(official).length > 0) {
       Column() {
-        Text(this.t(labelZh, labelEn) + ' · ' + this.pluginBundlesByKind(official, experimental).length)
+        Text(this.t(labelZh, labelEn) + ' · ' + this.pluginBundlesByOfficial(official).length)
           .fontSize(this.fs(12))
           .fontWeight(FontWeight.Medium)
           .fontColor(this.pal().textSecondary)
           .width('100%')
           .padding({ left: 4, top: 6, bottom: 8 })
-        ForEach(this.pluginBundlesByKind(official, experimental), (bundle: PluginBundleInfo) => {
+        ForEach(this.pluginBundlesByOfficial(official), (bundle: PluginBundleInfo) => {
           this.PluginBundleRow(bundle)
         }, (bundle: PluginBundleInfo): string => bundle.name)
       }
@@ -9226,6 +9533,48 @@ struct Index {
   }
 
   @Builder
+  PluginBuiltinSection() {
+    if (this.pluginBuiltins.length > 0) {
+      Column() {
+        Text(this.t('内置', 'Built-in') + ' · ' + this.pluginBuiltins.length)
+          .fontSize(this.fs(12))
+          .fontWeight(FontWeight.Medium)
+          .fontColor(this.pal().textSecondary)
+          .width('100%')
+          .padding({ left: 4, top: 6, bottom: 8 })
+        ForEach(this.pluginBuiltins, (item: PluginBuiltinInfo) => {
+          Row() {
+            Column() {
+              Text(this.pluginBuiltinTitle(item))
+                .fontSize(this.fs(15))
+                .fontColor(this.pal().text)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .width('100%')
+              Text(this.t('DSH 内置组件，在电脑端配置', 'Built into DSH; configure on your computer'))
+                .fontSize(this.fs(11))
+                .lineHeight(this.fs(16))
+                .fontColor(this.pal().textMuted)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .width('100%')
+                .margin({ top: 2 })
+            }
+            .alignItems(HorizontalAlign.Start)
+            .layoutWeight(1)
+          }
+          .width('100%')
+          .padding({ left: 14, right: 12, top: 12, bottom: 12 })
+          .backgroundColor(this.pal().card)
+          .borderRadius(16)
+          .margin({ bottom: 8 })
+        }, (item: PluginBuiltinInfo): string => item.id)
+      }
+      .width('100%')
+    }
+  }
+
+  @Builder
   PluginsPage() {
     Column() {
       this.SettingsHeader('插件管理', 'Plugin manager', 'back')
@@ -9255,22 +9604,22 @@ struct Index {
       }
       Scroll() {
         Column() {
-          Text(this.t('启用或停用电脑 DSH 的插件包；安装、移除与更新请在桌面 DSH 完成。',
-            'Enable or disable plugin bundles on your computer. Install, remove and update plugins from DSH Desktop.'))
+          Text(this.t('已安装与实验性按 DSH 插件包分组；内置为电脑端 DSH 的内置组件，移动端只读展示。安装、移除与更新请在桌面 DSH 完成。',
+            'Installed and Experimental follow DSH plugin bundles. Built-in lists DSH built-in components read-only on mobile. Install, remove and update plugins from DSH Desktop.'))
             .fontSize(this.fs(12))
             .lineHeight(this.fs(18))
             .fontColor(this.pal().textMuted)
             .width('100%')
             .padding({ left: 4, right: 4, top: 2, bottom: 10 })
-          if (this.pluginsLoaded && this.pluginBundles.length === 0) {
+          if (this.pluginsLoaded && this.pluginBundles.length === 0 && this.pluginBuiltins.length === 0) {
             Text(this.t('没有可读取的插件', 'No plugins are available.'))
               .fontSize(this.fs(13))
               .fontColor(this.pal().textSecondary)
               .padding(16)
           }
-          this.PluginBundleSection(true, false, '官方插件', 'Official plugins')
-          this.PluginBundleSection(true, true, '实验性插件', 'Experimental plugins')
-          this.PluginBundleSection(false, false, '社区插件', 'Community plugins')
+          this.PluginBundleSection(false, '已安装', 'Installed')
+          this.PluginBuiltinSection()
+          this.PluginBundleSection(true, '实验性', 'Experimental')
         }
         .width('100%')
         .constraintSize({ maxWidth: CONTENT_MAX_WIDTH })
@@ -9401,6 +9750,9 @@ struct Index {
               .width('100%')
               .padding({ left: 16, right: 12, top: 13, bottom: 13 })
               .onClick(() => {
+                if (!this.auxModelPopupVisible) {
+                  this.clearAuxPending()
+                }
                 this.auxModelPopupVisible = !this.auxModelPopupVisible
               })
               .bindPopup(this.auxModelPopupVisible, {
@@ -9415,6 +9767,9 @@ struct Index {
                 transition: this.rowMenuTransition(),
                 onStateChange: (event: PopupStateChangeParam) => {
                   this.auxModelPopupVisible = event.isVisible
+                  if (!event.isVisible) {
+                    this.clearAuxPending()
+                  }
                 }
               })
             }

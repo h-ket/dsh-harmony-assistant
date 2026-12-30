@@ -697,7 +697,14 @@ export interface PluginBundleInfo {
 export interface PluginsResponse {
   ok?: boolean
   bundles?: PluginBundleInfo[]
+  builtin?: PluginBuiltinInfo[]
   error?: ApiError
+}
+
+export interface PluginBuiltinInfo {
+  id: string
+  titleZh?: string
+  titleEn?: string
 }
 
 export interface PluginBundleUpdateRequest {

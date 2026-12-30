@@ -376,6 +376,10 @@ async function setup(options = {}) {
             name: '@deepseek-ai/dsh-read-aloud-bundle', version: '0.4.0-rc.2', enabled: false,
             official: true, installed: false, rows: [],
           },
+          {
+            name: '@deepseek-ai/dsh-optional-off', version: '0.4.0-rc.2', enabled: false,
+            official: true, installed: false, listedByDefault: false, rows: [],
+          },
           { name: '@deepseek-ai/dsh-base', version: '0.4.0-rc.2', enabled: true, official: false, rows: [] },
         ]
       },
@@ -1921,6 +1925,9 @@ test('gateway lists plugin bundles and toggles one with sanitized fields', async
     assert.equal(listed.bundles[2].experimental, true)
     assert.equal(listed.bundles[2].official, true)
     assert.equal(listed.bundles.some(bundle => bundle.name === '@deepseek-ai/dsh-base'), false)
+    assert.equal(listed.bundles.some(bundle => bundle.name === '@deepseek-ai/dsh-optional-off'), false)
+    assert.equal(listed.builtin.length, 6)
+    assert.equal(listed.builtin[0].titleZh, '子智能体')
 
     const toggledResponse = await fetch(url(gateway, '/v1/plugins/bundle'), {
       method: 'POST', headers: auth, body: JSON.stringify({ name: 'dsh-demo', enabled: false }),

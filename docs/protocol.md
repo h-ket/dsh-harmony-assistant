@@ -522,14 +522,21 @@ HTTP 409 `model-settings/challenge-stale`；设备不匹配返回 403；信封�
       "readOnlyReason": "",
       "rowCount": 1
     }
+  ],
+  "builtin": [
+    { "id": "subagent", "titleZh": "子智能体", "titleEn": "Subagents" }
   ]
 }
 ```
 
 `experimental` 依据 DSH 的 `EXPERIMENTAL_BUNDLES` 得出；列表会过滤 DSH `HIDDEN_BUNDLES`
-中的内置隐藏包（如 `@deepseek-ai/dsh-base`、`@deepseek-ai/dsh-web-app`）。两者均运行时读取
-DSH 安装包，失败时回退到与 DSH 0.4.0-rc.2 一致的镜像集合。只返回白名单字段；`source` 路径、
-`rows` 内部的 entryId、`installTarget`、`error.diagnostic` 等不返回。DSH 不支持插件管理时返回 503 `plugins/unavailable`，读取失败返回 502 同码。
+中的内置隐藏包（如 `@deepseek-ai/dsh-base`、`@deepseek-ai/dsh-web-app`），并过滤
+`listedByDefault === false` 且未启用、未安装的可选包；只列出官方、已安装或带错误的包。
+两者均运行时读取 DSH 安装包，失败时回退到与 DSH 0.4.0-rc.2 一致的镜像集合。
+`builtin` 是 DSH 插件页“内置”组的只读镜像（来自客户端 `plugins.item` slot，主机插件管理器
+无法枚举）。只返回白名单字段；`source` 路径、`rows` 内部的 entryId、`installTarget`、
+`error.diagnostic` 等不返回。DSH 不支持插件管理时返回 503 `plugins/unavailable`，读取失败
+返回 502 同码。
 
 ### `POST /v1/plugins/bundle`
 

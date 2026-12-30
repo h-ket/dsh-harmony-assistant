@@ -67,6 +67,18 @@ const MIRRORED_HIDDEN_BUNDLES = new Set([
   '@deepseek-ai/dsh-experimental-tool-worktree',
   '@deepseek-ai/dsh-client-ui-exec-host',
 ])
+// Mirrors the client-slot `plugins.item` entries DSH 0.4.0-rc.2 shows in its
+// "Built-in" group. These are client plugin settings items, not bundles, so
+// the host plugin manager cannot enumerate them; keep this small list purely
+// for read-only display beside the bundle groups.
+const MIRRORED_BUILTIN_ITEMS = [
+  { id: 'subagent', titleZh: '子智能体', titleEn: 'Subagents' },
+  { id: 'web-search', titleZh: '网页搜索与获取', titleEn: 'Web search & fetch' },
+  { id: 'agent-loop', titleZh: 'Agent 循环', titleEn: 'Agent loop' },
+  { id: 'shell', titleZh: '终端', titleEn: 'Terminal' },
+  { id: 'ui-cua', titleZh: '自动电脑操作', titleEn: 'Computer use' },
+  { id: 'auxiliary-model:session-title', titleZh: '会话标题', titleEn: 'Session title' },
+]
 
 class HttpError extends Error {
   constructor(status, code, message) {
@@ -789,6 +801,15 @@ export class HarmonyGateway {
     }
   }
 
+  visiblePluginBundle(bundle, hiddenBundles) {
+    const name = typeof bundle?.name === 'string' ? bundle.name : ''
+    if (!name || hiddenBundles.has(name)) return false
+    if (bundle?.listedByDefault === false && bundle?.enabled !== true && bundle?.installed !== true) {
+      return false
+    }
+    return bundle?.official === true || bundle?.installed === true || bundle?.error !== undefined
+  }
+
   publicPluginChange(result) {
     return {
       changed: result?.changed === true,
@@ -901,8 +922,9 @@ export class HarmonyGateway {
       return this.sendJson(res, 200, {
         ok: true,
         bundles: (Array.isArray(bundles) ? bundles : [])
-          .filter(bundle => !classification.hidden.has(bundle?.name))
+          .filter(bundle => this.visiblePluginBundle(bundle, classification.hidden))
           .map(bundle => this.publicPluginBundle(bundle, classification.experimental)),
+        builtin: MIRRORED_BUILTIN_ITEMS.map(item => ({ ...item })),
       })
     }
     if (parts.length === 3 && parts[2] === 'bundle' && method === 'POST') {
