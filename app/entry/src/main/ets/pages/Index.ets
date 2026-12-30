@@ -1,4 +1,5 @@
 import { bundleManager, common } from '@kit.AbilityKit'
+import { unifiedDataChannel, uniformTypeDescriptor } from '@kit.ArkData'
 import { pasteboard } from '@kit.BasicServicesKit'
 import { promptAction, window } from '@kit.ArkUI'
 import { photoAccessHelper } from '@kit.MediaLibraryKit'
@@ -77,6 +78,16 @@ import {
   isPaletteDark,
   resolvePalette
 } from '../ui/DesignSystem'
+import {
+  FOLDER_OPEN,
+  PERMISSION_AUTO_REVIEW,
+  PERMISSION_FULL_ACCESS,
+  PERMISSION_NEUTRAL,
+  PERMISSION_READ_ONLY,
+  PERMISSION_WORKSPACE_WRITE,
+  PRESET_NODES,
+  PRESET_SWIRL
+} from '../ui/DshGlyphs'
 import {
   highlightCode,
   MdBlock,
@@ -183,6 +194,9 @@ struct Index {
   @State sessionFilterMode: string = 'hideArchived'
   @State collapsedWorkspaceKeys: string[] = []
   @State manualSessionOrder: string[] = []
+  @State manualWorkspaceOrder: string[] = []
+  @State workspaceDragSourceId: string = ''
+  @State workspaceDropTargetId: string = ''
   @State archivedSessionIds: string[] = []
   @State pinnedSessionIds: string[] = []
   @State expandedTraceIds: string[] = []
@@ -359,6 +373,8 @@ struct Index {
   private scroller: Scroller = new Scroller()
   private sidebarListTop: number = 0
   private sidebarListBottom: number = 0
+  private workspaceDragEndAt: number = 0
+  private glyphCache: Map<string, string> = new Map<string, string>()
   private rowMenuTops: Map<string, number> = new Map<string, number>()
   private dotClickKey: string = ''
   private pressTimer: number = -1
@@ -2157,6 +2173,23 @@ struct Index {
         } catch (e) {
         }
       }
+      const savedWorkspaceOrder: string = await this.store.getString('workspaceManualOrder', '')
+      if (savedWorkspaceOrder.length > 0) {
+        try {
+          const parsed: string[] = JSON.parse(savedWorkspaceOrder) as string[]
+          const validWorkspaceOrder: string[] = []
+          if (Array.isArray(parsed)) {
+            for (let i: number = 0; i < parsed.length; i++) {
+              if (typeof parsed[i] === 'string' && parsed[i].length > 0 &&
+                validWorkspaceOrder.indexOf(parsed[i]) < 0) {
+                validWorkspaceOrder.push(parsed[i])
+              }
+            }
+          }
+          this.manualWorkspaceOrder = validWorkspaceOrder
+        } catch (e) {
+        }
+      }
       this.serverUrl = savedUrl
       this.deviceName = savedName.length > 0 ? savedName : DEFAULT_DEVICE_NAME
       if (savedUrl.length > 0 && savedToken.length > 0) {
@@ -2717,20 +2750,42 @@ struct Index {
     return ''
   }
 
-  private optionEntryIcon(kind: string): string {
-    if (kind === 'workspace') {
-      return 'folder'
+  private optionEntryHasIcon(kind: string): boolean {
+    return kind === 'workspace' || kind === 'preset' || kind === 'permission'
+  }
+
+  private optionRowHasIcon(kind: string): boolean {
+    return kind === 'permission' || kind === 'workspace'
+  }
+
+  private permissionGlyph(value: string): string {
+    if (value === 'read-only') {
+      return PERMISSION_READ_ONLY
     }
-    if (kind === 'preset') {
-      return 'workspace'
+    if (value === 'workspace-write') {
+      return PERMISSION_WORKSPACE_WRITE
     }
-    if (kind === 'permission') {
-      return 'lock'
+    if (value === 'danger-full-access') {
+      return PERMISSION_FULL_ACCESS
     }
-    if (kind === 'model') {
-      return 'think'
+    if (value === 'auto') {
+      return PERMISSION_AUTO_REVIEW
     }
-    return 'circle'
+    return PERMISSION_NEUTRAL
+  }
+
+  private scaledGlyph(key: string, commands: string, size: number): string {
+    const cacheKey: string = key + ':' + size
+    const cached: string | undefined = this.glyphCache.get(cacheKey)
+    if (cached !== undefined) {
+      return cached
+    }
+    const factor: number = vp2px(size) / 16
+    const scaled: string = commands.replace(/-?\d+(?:\.\d+)?/g, (token: string): string => {
+      return (parseFloat(token) * factor).toFixed(2)
+    })
+    this.glyphCache.set(cacheKey, scaled)
+    return scaled
   }
 
   private optionEntryMaxWidth(kind: string): string {
@@ -5102,6 +5157,28 @@ struct Index {
     return pinned.concat(ordinary)
   }
 
+  private orderedWorkspaces(): WorkspaceInfo[] {
+    if (this.sessionSortMode !== 'manual' || this.manualWorkspaceOrder.length === 0) {
+      return this.workspaces.slice()
+    }
+    const ordered: WorkspaceInfo[] = []
+    const remaining: WorkspaceInfo[] = this.workspaces.slice()
+    for (let i: number = 0; i < this.manualWorkspaceOrder.length; i++) {
+      const id: string = this.manualWorkspaceOrder[i]
+      for (let j: number = 0; j < remaining.length; j++) {
+        if (remaining[j].id === id) {
+          ordered.push(remaining[j])
+          remaining.splice(j, 1)
+          break
+        }
+      }
+    }
+    for (let i: number = 0; i < remaining.length; i++) {
+      ordered.push(remaining[i])
+    }
+    return ordered
+  }
+
   private sessionListRow(session: SessionInfo, depth: number): SessionListRow {
     return {
       key: 'session:' + session.id,
@@ -5215,8 +5292,9 @@ struct Index {
 
   private appendTreeRows(rows: SessionListRow[], parentId: string, depth: number,
     sorted: SessionInfo[], visited: string[], collapsed: string[]): void {
-    for (let i: number = 0; i < this.workspaces.length; i++) {
-      const workspace: WorkspaceInfo = this.workspaces[i]
+    const workspaces: WorkspaceInfo[] = this.orderedWorkspaces()
+    for (let i: number = 0; i < workspaces.length; i++) {
+      const workspace: WorkspaceInfo = workspaces[i]
       if (visited.indexOf(workspace.id) >= 0 || this.workspaceParentId(workspace) !== parentId) {
         continue
       }
@@ -5277,8 +5355,9 @@ struct Index {
       }
       return rows
     }
-    for (let i: number = 0; i < this.workspaces.length; i++) {
-      const workspace: WorkspaceInfo = this.workspaces[i]
+    const workspaces: WorkspaceInfo[] = this.orderedWorkspaces()
+    for (let i: number = 0; i < workspaces.length; i++) {
+      const workspace: WorkspaceInfo = workspaces[i]
       const own: SessionInfo[] = []
       for (let j: number = 0; j < sorted.length; j++) {
         if (sorted[j].workspaceId === workspace.id) {
@@ -5391,8 +5470,10 @@ struct Index {
     if (value === 'updated') {
       this.sessionSortMode = 'updated'
       this.manualSessionOrder = []
+      this.manualWorkspaceOrder = []
       await this.store.setString('sessionSortMode', 'updated')
       await this.store.deleteKey('sessionManualOrder')
+      await this.store.deleteKey('workspaceManualOrder')
       return
     }
     if (this.sessionSortMode !== 'manual' || this.manualSessionOrder.length === 0) {
@@ -5403,6 +5484,14 @@ struct Index {
       }
       this.manualSessionOrder = order
       await this.store.setString('sessionManualOrder', JSON.stringify(order))
+    }
+    if (this.manualWorkspaceOrder.length === 0) {
+      const workspaceOrder: string[] = []
+      for (let i: number = 0; i < this.workspaces.length; i++) {
+        workspaceOrder.push(this.workspaces[i].id)
+      }
+      this.manualWorkspaceOrder = workspaceOrder
+      await this.store.setString('workspaceManualOrder', JSON.stringify(workspaceOrder))
     }
     this.sessionSortMode = 'manual'
     await this.store.setString('sessionSortMode', 'manual')
@@ -5422,6 +5511,132 @@ struct Index {
   private dragReorderEnabled(): boolean {
     return this.editMode && this.sessionSortMode === 'manual' && !this.searching &&
       !this.selectionBusy && this.searchQuery.trim().length === 0
+  }
+
+  private workspaceDragEnabled(): boolean {
+    return this.dragReorderEnabled() &&
+      (this.sessionGroupMode === 'workspace' || this.sessionGroupMode === 'tree')
+  }
+
+  private workspaceById(workspaceId: string): WorkspaceInfo | undefined {
+    for (let i: number = 0; i < this.workspaces.length; i++) {
+      if (this.workspaces[i].id === workspaceId) {
+        return this.workspaces[i]
+      }
+    }
+    return undefined
+  }
+
+  private canDropWorkspace(sourceId: string, targetId: string): boolean {
+    if (!this.workspaceDragEnabled() || sourceId.length === 0 || targetId.length === 0 ||
+      sourceId === targetId) {
+      return false
+    }
+    const source: WorkspaceInfo | undefined = this.workspaceById(sourceId)
+    const target: WorkspaceInfo | undefined = this.workspaceById(targetId)
+    if (source === undefined || target === undefined) {
+      return false
+    }
+    return this.workspaceParentId(source) === this.workspaceParentId(target)
+  }
+
+  private onWorkspaceDragStart(row: SessionListRow, event: DragEvent): DragItemInfo {
+    this.clearWorkspaceDragState()
+    if (!this.workspaceDragEnabled() || row.kind !== 'workspace' || row.workspaceId.length === 0) {
+      return {}
+    }
+    this.workspaceDragSourceId = row.workspaceId
+    const data: unifiedDataChannel.UnifiedData = new unifiedDataChannel.UnifiedData()
+    const record: unifiedDataChannel.PlainText = new unifiedDataChannel.PlainText()
+    record.textContent = 'workspace:' + row.workspaceId
+    data.addRecord(record)
+    event.setData(data)
+    return {
+      builder: () => {
+        this.WorkspaceDragPreview(row)
+      },
+      extraInfo: row.workspaceId
+    }
+  }
+
+  private onWorkspaceDragEnter(row: SessionListRow): void {
+    if (row.kind !== 'workspace' ||
+      !this.canDropWorkspace(this.workspaceDragSourceId, row.workspaceId)) {
+      return
+    }
+    this.workspaceDropTargetId = row.workspaceId
+  }
+
+  private onWorkspaceDragLeave(row: SessionListRow): void {
+    if (this.workspaceDropTargetId === row.workspaceId) {
+      this.workspaceDropTargetId = ''
+    }
+  }
+
+  private onWorkspaceDrop(row: SessionListRow, event: DragEvent): void {
+    const sourceId: string = this.workspaceDragSourceId
+    if (this.canDropWorkspace(sourceId, row.workspaceId)) {
+      this.reorderWorkspaceSibling(sourceId, row.workspaceId)
+      event.setResult(DragResult.DRAG_SUCCESSFUL)
+    } else {
+      event.setResult(DragResult.DRAG_FAILED)
+    }
+    this.clearWorkspaceDragState()
+  }
+
+  private clearWorkspaceDragState(): void {
+    if (this.workspaceDragSourceId.length > 0 || this.workspaceDropTargetId.length > 0) {
+      this.workspaceDragEndAt = Date.now()
+    }
+    this.workspaceDragSourceId = ''
+    this.workspaceDropTargetId = ''
+  }
+
+  private reorderWorkspaceSibling(sourceId: string, targetId: string): void {
+    const source: WorkspaceInfo | undefined = this.workspaceById(sourceId)
+    const target: WorkspaceInfo | undefined = this.workspaceById(targetId)
+    if (source === undefined || target === undefined) {
+      return
+    }
+    const parentId: string = this.workspaceParentId(source)
+    if (parentId !== this.workspaceParentId(target)) {
+      return
+    }
+    const ordered: WorkspaceInfo[] = this.orderedWorkspaces()
+    const order: string[] = []
+    for (let i: number = 0; i < ordered.length; i++) {
+      order.push(ordered[i].id)
+    }
+    const siblings: string[] = []
+    for (let i: number = 0; i < order.length; i++) {
+      const workspace: WorkspaceInfo | undefined = this.workspaceById(order[i])
+      if (workspace !== undefined && this.workspaceParentId(workspace) === parentId) {
+        siblings.push(order[i])
+      }
+    }
+    const fromIndex: number = siblings.indexOf(sourceId)
+    const toIndex: number = siblings.indexOf(targetId)
+    if (fromIndex < 0 || toIndex < 0) {
+      return
+    }
+    const reordered: string[] = siblings.slice()
+    const moved: string[] = reordered.splice(fromIndex, 1)
+    let insertion: number = toIndex
+    if (insertion < 0) insertion = 0
+    if (insertion > reordered.length) insertion = reordered.length
+    reordered.splice(insertion, 0, moved[0])
+    const positions: number[] = []
+    for (let i: number = 0; i < order.length; i++) {
+      if (siblings.indexOf(order[i]) >= 0) {
+        positions.push(i)
+      }
+    }
+    const next: string[] = order.slice()
+    for (let i: number = 0; i < positions.length; i++) {
+      next[positions[i]] = reordered[i]
+    }
+    this.manualWorkspaceOrder = next
+    this.store.setString('workspaceManualOrder', JSON.stringify(next))
   }
 
   private findSessionGroup(groupKey: string): SessionListGroup | undefined {
@@ -6905,7 +7120,11 @@ struct Index {
   RowMenuItem(action: string, labelZh: string, labelEn: string, iconName: string, danger: boolean) {
     Row() {
       Stack({ alignContent: Alignment.Center }) {
-        this.AppIcon(iconName, 18, danger ? 'danger' : 'secondary')
+        if (action === 'archive-workspace') {
+          this.FolderGlyph(18, danger ? 'danger' : 'secondary')
+        } else {
+          this.AppIcon(iconName, 18, danger ? 'danger' : 'secondary')
+        }
       }
       .width(24)
       .height(24)
@@ -6971,11 +7190,29 @@ struct Index {
   }
 
   @Builder
+  WorkspaceDragPreview(row: SessionListRow) {
+    Row() {
+      this.FolderGlyph(17, 'secondary')
+      Text(this.workspaceTitleForRow(row))
+        .fontSize(this.fs(15))
+        .fontColor(this.pal().text)
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .margin({ left: 6 })
+    }
+    .constraintSize({ maxWidth: 240 })
+    .padding({ left: 12, right: 16, top: 10, bottom: 10 })
+    .backgroundColor(this.pal().card)
+    .borderRadius(14)
+    .border({ width: 1, color: this.pal().borderSoft })
+    .shadow({ radius: 16, color: this.pal().floatingShadow, offsetY: 6 })
+  }
+
+  @Builder
   SidebarGroupRow(row: SessionListRow) {
     Row() {
       Stack({ alignContent: Alignment.Center }) {
-        this.AppIcon(this.isWorkspaceGroupExpanded(row.key, this.collapsedWorkspaceKeys)
-          ? 'folder_fill' : 'folder', 17, 'secondary')
+        this.FolderGlyph(17, 'secondary')
       }
       .width(20)
       .height(28)
@@ -7021,11 +7258,34 @@ struct Index {
     .width('100%')
     .padding({ left: 10 + row.depth * 18, right: 8, top: 10, bottom: 4 })
     .borderRadius(14)
-    .backgroundColor(this.isRowMenuTarget(row.key) ? this.pal().rowMenuTargetBg : '#00000000')
+    .backgroundColor(row.kind === 'workspace' && this.workspaceDropTargetId === row.workspaceId
+      ? this.pal().accentSoft
+      : (this.isRowMenuTarget(row.key) ? this.pal().rowMenuTargetBg : '#00000000'))
+    .opacity(row.kind === 'workspace' && this.workspaceDragSourceId === row.workspaceId ? 0.55 : 1)
     .alignItems(VerticalAlign.Center)
     .accessibilityDescription(row.kind === 'workspace'
-      ? this.t('点击展开或收起，长按管理工作区', 'Click to expand or collapse; long press to manage workspace')
+      ? (this.workspaceDragEnabled()
+        ? this.t('点击展开或收起，长按拖动排序', 'Click to expand or collapse; long press to reorder')
+        : this.t('点击展开或收起，长按管理工作区', 'Click to expand or collapse; long press to manage workspace'))
       : this.t('点击展开或收起', 'Click to expand or collapse'))
+    .draggable(this.workspaceDragEnabled() && row.kind === 'workspace')
+    .allowDrop(this.workspaceDragEnabled() && row.kind === 'workspace'
+      ? [uniformTypeDescriptor.UniformDataType.PLAIN_TEXT] : null)
+    .onDragStart((event: DragEvent): DragItemInfo => {
+      return this.onWorkspaceDragStart(row, event)
+    })
+    .onDragEnter((event: DragEvent): void => {
+      this.onWorkspaceDragEnter(row)
+    })
+    .onDragLeave((event: DragEvent): void => {
+      this.onWorkspaceDragLeave(row)
+    })
+    .onDrop((event: DragEvent): void => {
+      this.onWorkspaceDrop(row, event)
+    })
+    .onDragEnd((event: DragEvent): void => {
+      this.clearWorkspaceDragState()
+    })
     .onTouch((event: TouchEvent) => {
       if (row.kind !== 'workspace') {
         return
@@ -7043,6 +7303,11 @@ struct Index {
       }
     })
     .onClick(() => {
+      if (row.kind === 'workspace' && this.workspaceDragEndAt > 0 &&
+        Date.now() - this.workspaceDragEndAt < 350) {
+        this.workspaceDragEndAt = 0
+        return
+      }
       if (this.consumeLongPressClick(row)) {
         return
       }
@@ -8113,16 +8378,86 @@ struct Index {
   }
 
   @Builder
+  PermissionGlyph(value: string, size: number, role: string) {
+    Shape() {
+      Path()
+        .commands(this.scaledGlyph('permission_' + value, this.permissionGlyph(value), size))
+        .width(size)
+        .height(size)
+        .fillOpacity(0)
+        .stroke(this.iconColor(role))
+        .strokeWidth(size * 1.3 / 16)
+        .strokeLineCap(LineCapStyle.Round)
+        .strokeLineJoin(LineJoinStyle.Round)
+    }
+    .width(size)
+    .height(size)
+  }
+
+  @Builder
+  FolderGlyph(size: number, role: string) {
+    Shape() {
+      Path()
+        .commands(this.scaledGlyph('folder_open', FOLDER_OPEN, size))
+        .width(size)
+        .height(size)
+        .fillOpacity(0)
+        .stroke(this.iconColor(role))
+        .strokeWidth(size * 1.3 / 16)
+        .strokeLineCap(LineCapStyle.Round)
+        .strokeLineJoin(LineJoinStyle.Round)
+    }
+    .width(size)
+    .height(size)
+  }
+
+  @Builder
+  PresetGlyph(size: number, role: string) {
+    Shape() {
+      Path()
+        .commands(this.scaledGlyph('preset_swirl', PRESET_SWIRL, size))
+        .width(size)
+        .height(size)
+        .fill(this.iconColor(role))
+        .strokeOpacity(0)
+      Path()
+        .commands(this.scaledGlyph('preset_nodes', PRESET_NODES, size))
+        .width(size)
+        .height(size)
+        .fillOpacity(0)
+        .stroke(this.iconColor(role))
+        .strokeWidth(size * 1.3 / 16)
+        .strokeLineCap(LineCapStyle.Round)
+        .strokeLineJoin(LineJoinStyle.Round)
+    }
+    .width(size)
+    .height(size)
+  }
+
+  @Builder
+  OptionIcon(kind: string, size: number) {
+    if (kind === 'permission') {
+      this.PermissionGlyph(this.currentPermissionValue(), size, 'secondary')
+    } else if (kind === 'workspace') {
+      this.FolderGlyph(size, 'secondary')
+    } else if (kind === 'preset') {
+      this.PresetGlyph(size, 'secondary')
+    }
+  }
+
+  @Builder
   OptionEntry(kind: string, iconSize: number) {
     Row() {
-      this.AppIcon(this.optionEntryIcon(kind), iconSize, 'secondary')
+      if (this.optionEntryHasIcon(kind)) {
+        this.OptionIcon(kind, iconSize)
+      }
       Text(this.optionEntryLabel(kind))
         .fontSize(this.fs(13))
         .fontWeight(FontWeight.Medium)
         .fontColor(this.pal().textSecondary)
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
-        .margin({ left: 5 })
+        .margin({ left: this.optionEntryHasIcon(kind) ? 5 : 0 })
     }
     .id('composer-option-' + kind)
     .constraintSize({ maxWidth: this.optionEntryMaxWidth(kind) })
@@ -8652,7 +8987,15 @@ struct Index {
   @Builder
   SettingsDefaultsChoiceRow(kind: string, iconName: string, labelZh: string, labelEn: string) {
     Row() {
-      this.AppIcon(iconName, 20, 'primary')
+      if (kind === 'defaultWorkspace') {
+        this.FolderGlyph(20, 'primary')
+      } else if (kind === 'defaultPreset') {
+        this.PresetGlyph(20, 'primary')
+      } else if (kind === 'defaultPermission') {
+        this.PermissionGlyph(this.effectiveDefaultPermission(), 20, 'primary')
+      } else {
+        this.AppIcon(iconName, 20, 'primary')
+      }
       Text(this.t(labelZh, labelEn))
         .fontSize(this.fs(16))
         .fontColor(this.pal().text)
@@ -9125,6 +9468,20 @@ struct Index {
     selected: boolean, enabled: boolean, mode: string) {
     Column() {
       Row() {
+        if (this.optionRowHasIcon(kind)) {
+          Row() {
+            if (kind === 'permission') {
+              this.PermissionGlyph(value, 18, 'secondary')
+            } else {
+              this.FolderGlyph(18, 'secondary')
+            }
+          }
+          .width(26)
+          .height(24)
+          .justifyContent(FlexAlign.Start)
+          .alignItems(VerticalAlign.Center)
+          .margin({ right: 4 })
+        }
         Text(title)
           .fontSize(this.fs(15))
           .fontWeight(selected ? FontWeight.Medium : FontWeight.Regular)
@@ -9142,6 +9499,7 @@ struct Index {
           .lineHeight(this.fs(18))
           .fontColor(this.pal().textMuted)
           .width('100%')
+          .padding({ left: this.optionRowHasIcon(kind) ? 30 : 0 })
           .margin({ top: 4 })
       }
     }
@@ -9459,7 +9817,7 @@ struct Index {
         (this.online ? this.t('在线', 'Online') : this.t('离线', 'Offline'))
     }
     if (kind === 'version') {
-    return '0.7.0-alpha.15'
+    return '0.7.0-alpha.16'
     }
     if (kind === 'models') {
       if (!this.modelsLoaded) {
