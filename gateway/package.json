@@ -1,6 +1,6 @@
 {
   "name": "dsh-harmony-assistant-gateway",
-  "version": "0.7.0-alpha.9",
+  "version": "0.7.0-alpha.10",
   "description": "LAN gateway for dsh-harmony-assistant. Runs inside DeepSeek Harness as a narrow Host plugin.",
   "type": "module",
   "license": "MIT",

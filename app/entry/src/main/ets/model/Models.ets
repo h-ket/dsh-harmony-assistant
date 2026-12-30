@@ -202,6 +202,12 @@ export interface SessionListRow {
   pinned: boolean
 }
 
+export interface SessionListGroup {
+  key: string
+  header: SessionListRow | null
+  sessions: SessionListRow[]
+}
+
 export interface SessionActionResponse {
   ok?: boolean
   action?: string

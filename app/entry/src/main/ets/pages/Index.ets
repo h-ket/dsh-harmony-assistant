@@ -57,6 +57,7 @@ import {
   SessionActionResponse,
   SessionCreateResponse,
   SessionInfo,
+  SessionListGroup,
   SessionListRow,
   StreamFrame,
   StreamItem,
@@ -373,10 +374,6 @@ struct Index {
   private modelPinFingerprint: string = ''
   private modelPinPublicKey: string = ''
   private modelPinLoaded: boolean = false
-  private dragOriginOrder: string[] = []
-  private dragAllowedStart: number = -1
-  private dragAllowedEnd: number = -1
-  private dragRawTarget: number = -1
   private approvalPollTimer: number = -1
   private approvalPolling: boolean = false
 
@@ -4983,6 +4980,36 @@ struct Index {
     return rows
   }
 
+  private sessionGroups(collapsed: string[]): SessionListGroup[] {
+    const rows: SessionListRow[] = this.sessionRows(collapsed)
+    const groups: SessionListGroup[] = []
+    let current: SessionListGroup | null = null
+    for (let i: number = 0; i < rows.length; i++) {
+      const row: SessionListRow = rows[i]
+      if (row.kind === 'workspace' || row.kind === 'ungrouped') {
+        current = { key: row.key, header: row, sessions: [] }
+        groups.push(current)
+      } else if (row.kind === 'session') {
+        if (current === null) {
+          current = { key: 'flat', header: null, sessions: [] }
+          groups.push(current)
+        }
+        current.sessions.push(row)
+      }
+    }
+    return groups
+  }
+
+  private groupHeaderRow(group: SessionListGroup): SessionListRow {
+    if (group.header !== null) {
+      return group.header
+    }
+    return {
+      key: '', kind: '', title: '', depth: 0, sessionId: '', workspaceId: '',
+      running: false, updatedAt: 0, archived: false, pinned: false
+    }
+  }
+
   private sessionListKey(row: SessionListRow, collapsed: string[]): string {
     if (row.kind === 'session') {
       return row.key + ':' + this.sessionGroupMode
@@ -5062,52 +5089,49 @@ struct Index {
       !this.selectionBusy && this.searchQuery.trim().length === 0
   }
 
-  private rowAtDragIndex(index: number): SessionListRow | undefined {
-    const rows: SessionListRow[] = this.sessionRows(this.collapsedWorkspaceKeys)
-    if (index < 0 || index >= rows.length) {
-      return undefined
+  private findSessionGroup(groupKey: string): SessionListGroup | undefined {
+    const groups: SessionListGroup[] = this.sessionGroups(this.collapsedWorkspaceKeys)
+    for (let i: number = 0; i < groups.length; i++) {
+      if (groups[i].key === groupKey) {
+        return groups[i]
+      }
     }
-    return rows[index]
+    return undefined
   }
 
-  private sameDragRun(anchor: SessionListRow, candidate: SessionListRow): boolean {
-    if (candidate.kind !== 'session' || candidate.archived ||
-      candidate.pinned !== anchor.pinned) {
-      return false
-    }
-    return candidate.workspaceId === anchor.workspaceId
-  }
-
-  private handleManualDrag(fromIndex: number, toIndex: number): void {
+  private handleGroupDrag(groupKey: string, fromIndex: number, toIndex: number): void {
     if (!this.dragReorderEnabled()) {
       return
     }
-    const rows: SessionListRow[] = this.sessionRows(this.collapsedWorkspaceKeys)
-    if (fromIndex < 0 || fromIndex >= rows.length) {
+    const group: SessionListGroup | undefined = this.findSessionGroup(groupKey)
+    if (group === undefined) {
       return
     }
-    const source: SessionListRow = rows[fromIndex]
+    const sessions: SessionListRow[] = group.sessions
+    if (fromIndex < 0 || fromIndex >= sessions.length) {
+      return
+    }
+    const source: SessionListRow = sessions[fromIndex]
     if (source.kind !== 'session' || source.archived) {
       return
     }
     let start: number = fromIndex
-    while (start > 0 && this.sameDragRun(source, rows[start - 1])) {
+    while (start > 0 && !sessions[start - 1].archived &&
+      sessions[start - 1].pinned === source.pinned) {
       start--
     }
     let end: number = fromIndex + 1
-    while (end < rows.length && this.sameDragRun(source, rows[end])) {
+    while (end < sessions.length && !sessions[end].archived &&
+      sessions[end].pinned === source.pinned) {
       end++
     }
-    this.dragRawTarget = toIndex
-    this.dragAllowedStart = start
-    this.dragAllowedEnd = end
     const targetIndex: number = Math.max(start, Math.min(end - 1, toIndex))
     if (fromIndex === targetIndex) {
       return
     }
     const beforeIds: string[] = []
     for (let i: number = start; i < end; i++) {
-      beforeIds.push(rows[i].sessionId)
+      beforeIds.push(sessions[i].sessionId)
     }
     const reordered: string[] = beforeIds.slice()
     const moved: string[] = reordered.splice(fromIndex - start, 1)
@@ -5131,53 +5155,27 @@ struct Index {
     this.store.setString('sessionManualOrder', JSON.stringify(order))
   }
 
-  private onRowDragLongPress(index: number): void {
+  private onGroupDragLongPress(groupKey: string, index: number): void {
     if (!this.dragReorderEnabled()) {
       return
     }
-    const rows: SessionListRow[] = this.sessionRows(this.collapsedWorkspaceKeys)
-    const row: SessionListRow | undefined = this.rowAtDragIndex(index)
-    if (row === undefined || row.kind !== 'session' || row.archived) {
+    const group: SessionListGroup | undefined = this.findSessionGroup(groupKey)
+    if (group === undefined || index < 0 || index >= group.sessions.length) {
       return
     }
-    if (this.draggingRowKey === row.key) {
+    const row: SessionListRow = group.sessions[index]
+    if (row.kind !== 'session' || row.archived) {
       return
-    }
-    let start: number = index
-    while (start > 0 && this.sameDragRun(row, rows[start - 1])) {
-      start--
-    }
-    let end: number = index + 1
-    while (end < rows.length && this.sameDragRun(row, rows[end])) {
-      end++
     }
     this.draggingRowKey = row.key
-    this.dragOriginOrder = this.manualSessionOrder.slice()
-    this.dragAllowedStart = start
-    this.dragAllowedEnd = end
-    this.dragRawTarget = -1
   }
 
-  private onRowDragStart(index: number): void {
-    this.onRowDragLongPress(index)
+  private onGroupDragStart(groupKey: string, index: number): void {
+    this.onGroupDragLongPress(groupKey, index)
   }
 
-  private onRowDragDrop(index: number): void {
-    // Allow roughly one row of overshoot beyond the workspace run before
-    // treating the release as outside and restoring the original order.
-    const outside: boolean = this.dragRawTarget >= 0 && this.dragAllowedStart >= 0 &&
-      (this.dragRawTarget < this.dragAllowedStart - 1 ||
-        this.dragRawTarget > this.dragAllowedEnd)
+  private onGroupDragDrop(groupKey: string, index: number): void {
     this.draggingRowKey = ''
-    if (outside && this.dragOriginOrder.length > 0) {
-      const order: string[] = this.dragOriginOrder.slice()
-      this.manualSessionOrder = order
-      this.store.setString('sessionManualOrder', JSON.stringify(order))
-    }
-    this.dragOriginOrder = []
-    this.dragAllowedStart = -1
-    this.dragAllowedEnd = -1
-    this.dragRawTarget = -1
   }
 
   private resetSidebarModes(): void {
@@ -6894,43 +6892,46 @@ struct Index {
       if (this.sessionRows(this.collapsedWorkspaceKeys).length > 0) {
         Stack({ alignContent: Alignment.TopStart }) {
           List() {
-            if (this.dragReorderEnabled()) {
-              ForEach(this.sessionRows(this.collapsedWorkspaceKeys), (row: SessionListRow) => {
-                ListItem() {
-                  if (row.kind === 'workspace' || row.kind === 'ungrouped') {
-                    this.SidebarGroupRow(row)
-                  } else {
-                    this.SidebarSessionRow(row)
+            ForEach(this.sessionGroups(this.collapsedWorkspaceKeys), (group: SessionListGroup) => {
+              ListItemGroup() {
+                if (group.header !== null) {
+                  ListItem() {
+                    this.SidebarGroupRow(this.groupHeaderRow(group))
                   }
                 }
-              }, (row: SessionListRow): string => this.sidebarDragNonce + ':' + this.sessionListKey(row, this.collapsedWorkspaceKeys))
-                .onMove(
-                  (from: number, to: number): void => {
-                    this.handleManualDrag(from, to)
-                  },
-                  {
-                    onLongPress: (index: number): void => {
-                      this.onRowDragLongPress(index)
-                    },
-                    onDragStart: (index: number): void => {
-                      this.onRowDragStart(index)
-                    },
-                    onDrop: (index: number): void => {
-                      this.onRowDragDrop(index)
+                if (this.dragReorderEnabled() && group.header !== null) {
+                  ForEach(group.sessions, (row: SessionListRow) => {
+                    ListItem() {
+                      this.SidebarSessionRow(row)
                     }
-                  }
-                )
-            } else {
-              ForEach(this.sessionRows(this.collapsedWorkspaceKeys), (row: SessionListRow) => {
-                ListItem() {
-                  if (row.kind === 'workspace' || row.kind === 'ungrouped') {
-                    this.SidebarGroupRow(row)
-                  } else {
-                    this.SidebarSessionRow(row)
-                  }
+                  }, (row: SessionListRow): string => this.sidebarDragNonce + ':' + group.key + ':' +
+                    this.sessionListKey(row, this.collapsedWorkspaceKeys))
+                    .onMove(
+                      (from: number, to: number): void => {
+                        this.handleGroupDrag(group.key, from, to)
+                      },
+                      {
+                        onLongPress: (index: number): void => {
+                          this.onGroupDragLongPress(group.key, index)
+                        },
+                        onDragStart: (index: number): void => {
+                          this.onGroupDragStart(group.key, index)
+                        },
+                        onDrop: (index: number): void => {
+                          this.onGroupDragDrop(group.key, index)
+                        }
+                      }
+                    )
+                } else {
+                  ForEach(group.sessions, (row: SessionListRow) => {
+                    ListItem() {
+                      this.SidebarSessionRow(row)
+                    }
+                  }, (row: SessionListRow): string => this.sidebarDragNonce + ':' + group.key + ':' +
+                    this.sessionListKey(row, this.collapsedWorkspaceKeys))
                 }
-              }, (row: SessionListRow): string => this.sidebarDragNonce + ':' + this.sessionListKey(row, this.collapsedWorkspaceKeys))
-            }
+              }
+            }, (group: SessionListGroup): string => group.key + ':' + this.sessionGroupMode)
           }
           .width('100%')
           .height('100%')
@@ -8809,7 +8810,7 @@ struct Index {
         (this.online ? this.t('在线', 'Online') : this.t('离线', 'Offline'))
     }
     if (kind === 'version') {
-    return '0.7.0-alpha.9'
+    return '0.7.0-alpha.10'
     }
     if (kind === 'models') {
       if (!this.modelsLoaded) {
