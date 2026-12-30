@@ -6057,20 +6057,30 @@ struct Index {
         this.PaneResizer()
       }
 
-      if (this.hasToken && !this.isWide && this.showSidebar) {
+      if (this.hasToken && !this.isWide) {
         Stack({ alignContent: Alignment.TopStart }) {
           Column()
             .width('100%')
             .height('100%')
             .backgroundColor(this.pal().scrim)
+            .opacity(this.showSidebar ? 1 : 0)
+            .animation({ duration: 240, curve: Curve.EaseOut })
             .onClick(() => {
               this.resetSidebarModes()
               this.showSidebar = false
             })
-          this.Sidebar()
+          Column() {
+            this.Sidebar()
+          }
+          .width(SIDEBAR_DEFAULT_WIDTH)
+          .height('100%')
+          .translate({ x: this.showSidebar ? 0 : -SIDEBAR_DEFAULT_WIDTH })
+          .animation({ duration: 260, curve: Curve.EaseOut })
         }
         .width('100%')
         .height('100%')
+        .hitTestBehavior(this.showSidebar ? HitTestMode.Default : HitTestMode.None)
+        .accessibilityLevel(this.showSidebar ? 'auto' : 'no-hide-descendants')
       }
       if (this.showViewOptions) {
         this.SessionViewOptionsSheet()
@@ -6404,8 +6414,10 @@ struct Index {
       .height(50)
       .padding({ left: 16, right: 8 })
       .alignItems(VerticalAlign.Center)
-      .opacity(this.editMode || this.searching ? 0 : 1)
-      .translate({ x: this.editMode || this.searching ? -10 : 0 })
+      .translate({
+        x: this.editMode || this.searching
+          ? -(this.isWide ? this.currentSidebarWidth() : SIDEBAR_DEFAULT_WIDTH) : 0
+      })
       .animation({ duration: 240, curve: Curve.EaseOut })
       .hitTestBehavior(this.editMode || this.searching ? HitTestMode.None : HitTestMode.Default)
       .enabled(!this.editMode && !this.searching)
@@ -6434,8 +6446,9 @@ struct Index {
       .height(50)
       .padding({ left: 16, right: 8 })
       .alignItems(VerticalAlign.Center)
-      .opacity(this.editMode ? 1 : 0)
-      .translate({ x: this.editMode ? 0 : 12 })
+      .translate({
+        x: this.editMode ? 0 : (this.isWide ? this.currentSidebarWidth() : SIDEBAR_DEFAULT_WIDTH)
+      })
       .animation({ duration: 240, curve: Curve.EaseOut })
       .hitTestBehavior(this.editMode ? HitTestMode.Default : HitTestMode.None)
       .enabled(this.editMode)
@@ -6482,6 +6495,7 @@ struct Index {
     }
     .width('100%')
     .height(50)
+    .clip(true)
   }
 
   @Builder
@@ -6684,20 +6698,29 @@ struct Index {
       .height(28)
 
       Stack({ alignContent: Alignment.Center }) {
-        if (this.sessionSelected(row.sessionId)) {
-          this.AppIcon('check_circle', 20, 'accent')
-        } else {
-          this.AppIcon('circle', 20, 'muted')
+        Stack({ alignContent: Alignment.Center }) {
+          if (this.sessionSelected(row.sessionId)) {
+            this.AppIcon('check_circle', 20, 'accent')
+          } else {
+            this.AppIcon('circle', 20, 'muted')
+          }
         }
+        .width(24)
+        .height(28)
+        .opacity(this.editMode ? 1 : 0)
+        .scale({ x: this.editMode ? 1 : 0.7, y: this.editMode ? 1 : 0.7 })
+        .animation({
+          duration: 160,
+          curve: Curve.EaseOut,
+          delay: this.editMode ? 120 : 0
+        })
       }
       .width(this.editMode ? 24 : 0)
       .height(28)
-      .opacity(this.editMode ? 1 : 0)
-      .scale({ x: this.editMode ? 1 : 0.7, y: this.editMode ? 1 : 0.7 })
       .margin({ right: this.editMode ? 4 : 0 })
       .clip(true)
       .accessibilityLevel('no')
-      .animation({ duration: 240, curve: Curve.EaseOut })
+      .animation({ duration: 220, curve: Curve.EaseOut })
 
       if (!this.editMode && this.isSessionPinned(row.sessionId)) {
         this.AppIcon('pin_fill', 13, 'secondary')
@@ -6989,30 +7012,24 @@ struct Index {
           })
 
           Column() {
-            if (this.sidebarCanScrollUp) {
-              Column()
-                .width('100%')
-                .height(18)
-                .linearGradient({
-                  angle: 180,
-                  colors: [[this.pal().sidebarBg, 0.0], [this.sidebarFadeEdge(), 1.0]]
-                })
-            } else {
-              Blank()
-                .height(18)
-            }
-            if (this.sidebarCanScrollDown) {
-              Column()
-                .width('100%')
-                .height(18)
-                .linearGradient({
-                  angle: 180,
-                  colors: [[this.sidebarFadeEdge(), 0.0], [this.pal().sidebarBg, 1.0]]
-                })
-            } else {
-              Blank()
-                .height(18)
-            }
+            Column()
+              .width('100%')
+              .height(18)
+              .linearGradient({
+                angle: 180,
+                colors: [[this.pal().sidebarBg, 0.0], [this.sidebarFadeEdge(), 1.0]]
+              })
+              .opacity(this.sidebarCanScrollUp ? 1 : 0)
+              .animation({ duration: 180, curve: Curve.EaseOut })
+            Column()
+              .width('100%')
+              .height(18)
+              .linearGradient({
+                angle: 180,
+                colors: [[this.sidebarFadeEdge(), 0.0], [this.pal().sidebarBg, 1.0]]
+              })
+              .opacity(this.sidebarCanScrollDown ? 1 : 0)
+              .animation({ duration: 180, curve: Curve.EaseOut })
           }
           .width('100%')
           .height('100%')
@@ -7033,7 +7050,7 @@ struct Index {
         .alignItems(HorizontalAlign.Center)
       }
 
-      if (this.editMode) {
+      Stack({ alignContent: Alignment.Center }) {
         Row() {
           this.EditFooterOption('pin')
           Divider()
@@ -7043,10 +7060,13 @@ struct Index {
           this.EditFooterOption('archive')
         }
         .width('100%')
-        .height(52)
+        .height(54)
         .border({ width: { top: 1 }, color: this.pal().borderSoft })
         .alignItems(VerticalAlign.Center)
-      } else {
+        .translate({ y: this.editMode ? 0 : 54 })
+        .animation({ duration: 240, curve: Curve.EaseOut })
+        .hitTestBehavior(this.editMode ? HitTestMode.Default : HitTestMode.None)
+        .enabled(this.editMode)
         Row() {
           Stack({ alignContent: Alignment.Center }) {
         this.AppIcon('user', 17, 'accent')
@@ -7072,11 +7092,19 @@ struct Index {
           .layoutWeight(1)
         }
         .width('100%')
+        .height(54)
         .padding({ left: 16, right: 16, top: 10, bottom: 12 })
+        .translate({ y: this.editMode ? -54 : 0 })
+        .animation({ duration: 240, curve: Curve.EaseOut })
+        .hitTestBehavior(this.editMode ? HitTestMode.None : HitTestMode.Default)
+        .enabled(!this.editMode)
         .onClick(() => {
           this.openSettings()
         })
       }
+      .width('100%')
+      .height(54)
+      .clip(true)
     }
     .width(this.isWide ? this.currentSidebarWidth() : SIDEBAR_DEFAULT_WIDTH)
     .height('100%')
@@ -8850,7 +8878,7 @@ struct Index {
         (this.online ? this.t('在线', 'Online') : this.t('离线', 'Offline'))
     }
     if (kind === 'version') {
-    return '0.7.0-alpha.11'
+    return '0.7.0-alpha.12'
     }
     if (kind === 'models') {
       if (!this.modelsLoaded) {
