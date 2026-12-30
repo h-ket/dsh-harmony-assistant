@@ -96,6 +96,7 @@ const WIDE_LAYOUT_MIN_WIDTH: number = 840
 const SIDEBAR_DEFAULT_WIDTH: number = 270
 const SIDEBAR_MIN_WIDTH: number = SIDEBAR_DEFAULT_WIDTH
 const SIDEBAR_MAX_WIDTH: number = 440
+const SIDEBAR_FADE_HEIGHT: number = 18
 const CHAT_MIN_WIDTH: number = 420
 const PANE_RESIZER_WIDTH: number = 16
 // Shared reading width for settings, sheets and composer content.
@@ -181,8 +182,6 @@ struct Index {
   @State showViewOptions: boolean = false
   @State isWide: boolean = false
   @State showSidebar: boolean = true
-  @State sidebarCanScrollUp: boolean = false
-  @State sidebarCanScrollDown: boolean = false
   @State sessionRowHeight: number = 48
   @State viewportWidth: number = 0
   @State sidebarWidth: number = SIDEBAR_DEFAULT_WIDTH
@@ -353,9 +352,6 @@ struct Index {
   private scroller: Scroller = new Scroller()
   private sidebarListTop: number = 0
   private sidebarListBottom: number = 0
-  private sidebarScrollOffset: number = 0
-  private sidebarScrollContentHeight: number = 0
-  private sidebarScrollViewportHeight: number = 0
   private rowMenuTops: Map<string, number> = new Map<string, number>()
   private dotClickKey: string = ''
   private pressTimer: number = -1
@@ -5643,12 +5639,6 @@ struct Index {
     return parseFloat(area.globalPosition.y.toString())
   }
 
-  private updateSidebarScrollState(): void {
-    const maxOffset: number = Math.max(0, this.sidebarScrollContentHeight - this.sidebarScrollViewportHeight)
-    this.sidebarCanScrollUp = this.sidebarScrollOffset > 0.5
-    this.sidebarCanScrollDown = maxOffset > 0.5 && this.sidebarScrollOffset < maxOffset - 0.5
-  }
-
   private setSidebarVisible(visible: boolean): void {
     if (this.showSidebar === visible) {
       return
@@ -7046,47 +7036,38 @@ struct Index {
             }, (group: SessionListGroup): string => group.key + ':' + this.sessionGroupMode)
             }
             .width('100%')
-            .padding({ left: 8, right: 8 })
-            .onAreaChange((oldValue: Area, newValue: Area) => {
-              this.sidebarScrollContentHeight = parseFloat(newValue.height.toString())
-              this.updateSidebarScrollState()
+            .padding({
+              left: 8,
+              right: 8,
+              top: SIDEBAR_FADE_HEIGHT,
+              bottom: SIDEBAR_FADE_HEIGHT
             })
           }
           .width('100%')
           .height('100%')
           .scrollBar(BarState.Off)
           .edgeEffect(EdgeEffect.Spring)
-          .onScroll((xOffset: number, yOffset: number) => {
-            this.sidebarScrollOffset = yOffset
-            this.updateSidebarScrollState()
-          })
           .onAreaChange((oldValue: Area, newValue: Area) => {
             const top: number = this.areaGlobalTop(newValue)
             this.sidebarListTop = top
             this.sidebarListBottom = top + parseFloat(newValue.height.toString())
-            this.sidebarScrollViewportHeight = parseFloat(newValue.height.toString())
-            this.updateSidebarScrollState()
           })
 
           Column() {
             Column()
               .width('100%')
-              .height(18)
+              .height(SIDEBAR_FADE_HEIGHT)
               .linearGradient({
                 angle: 180,
                 colors: [[this.pal().sidebarBg, 0.0], [this.sidebarFadeEdge(), 1.0]]
               })
-              .opacity(this.sidebarCanScrollUp ? 1 : 0)
-              .animation({ duration: 180, curve: Curve.EaseOut })
             Column()
               .width('100%')
-              .height(18)
+              .height(SIDEBAR_FADE_HEIGHT)
               .linearGradient({
                 angle: 180,
                 colors: [[this.sidebarFadeEdge(), 0.0], [this.pal().sidebarBg, 1.0]]
               })
-              .opacity(this.sidebarCanScrollDown ? 1 : 0)
-              .animation({ duration: 180, curve: Curve.EaseOut })
           }
           .width('100%')
           .height('100%')
@@ -8943,7 +8924,7 @@ struct Index {
         (this.online ? this.t('在线', 'Online') : this.t('离线', 'Offline'))
     }
     if (kind === 'version') {
-    return '0.7.0-alpha.13'
+    return '0.7.0-alpha.14'
     }
     if (kind === 'models') {
       if (!this.modelsLoaded) {

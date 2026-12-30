@@ -3,7 +3,7 @@
 DSH 的 HarmonyOS 原生助手。电脑上的 DeepSeek Harness 负责模型、工具、工作区和会话，
 手机与平板通过局域网里的窄网关接入，延续 C 端聊天 App 的使用方式。
 
-当前 App 是 **v0.7.0-alpha.13**，配套网关是 **v0.7.0-alpha.13**（DSH `0.4.0-rc.1`）：在 v0.1.0 的局域网配对、共享会话、文字/图片对话、
+当前 App 是 **v0.7.0-alpha.14**，配套网关是 **v0.7.0-alpha.14**（DSH `0.4.0-rc.1`）：在 v0.1.0 的局域网配对、共享会话、文字/图片对话、
 流式回答、新对话与停止生成之上，语言与外观沿用 DSH 的共享偏好；本版把多选升级为
 编辑模式，加入与 DSH 两端同步的会话/工作区管理、文件夹式工作区、按 DSH 样式重做的
 原生 Markdown 渲染，并让工作区真正成为可逐级展开/收起的文件夹。v0.5 增加图形化文件夹
@@ -47,7 +47,8 @@ DSH 的 HarmonyOS 原生助手。电脑上的 DeepSeek Harness 负责模型、�
   松手停在边界行，未松手拖回可继续移动；alpha.12 调整侧栏列表渐隐、编辑模式切换和窄屏
   抽屉的过渡动画；alpha.13 按验收反馈把编辑模式标题和底部栏改为原位淡出淡入，对话行改为
   明确的右移后出现选择圆圈，修正手动排序下编辑模式切换重建列表导致的动画失效；宽屏
-  侧栏整栏滑出/滑入、对话区在剩余区域居中伸缩，窄屏抽屉与对话区一起推拉。
+  侧栏整栏滑出/滑入、对话区在剩余区域居中伸缩，窄屏抽屉与对话区一起推拉；alpha.14
+  把侧栏列表上下边缘改为固定渐隐遮罩，首尾预留同高留白，不再随滚动淡入淡出。
 
 ## 已经实现
 
@@ -314,6 +315,7 @@ DSH 0.4 的网关适配记录见
 - [v0.7.0-alpha.11 验证记录](docs/verification-v0.7.0-alpha.11.md)
 - [v0.7.0-alpha.12 验证记录](docs/verification-v0.7.0-alpha.12.md)
 - [v0.7.0-alpha.13 验证记录](docs/verification-v0.7.0-alpha.13.md)
+- [v0.7.0-alpha.14 验证记录](docs/verification-v0.7.0-alpha.14.md)
 - [应用图标](docs/app-icon.md)
 - [对话空态插画](docs/chat-artwork.md)
 - [v0.6.0 深度审查](docs/review-v0.6.0-alpha.1.md)
@@ -349,6 +351,7 @@ DSH 0.4 的网关适配记录见
 - [v0.7.0-alpha.11 方案](docs/plan-v0.7.0-alpha.11.md)
 - [v0.7.0-alpha.12 方案](docs/plan-v0.7.0-alpha.12.md)
 - [v0.7.0-alpha.13 方案](docs/plan-v0.7.0-alpha.13.md)
+- [v0.7.0-alpha.14 方案](docs/plan-v0.7.0-alpha.14.md)
 - [v0.2.0-alpha.2 方案](docs/plan-v0.2.0-alpha.2.md)
 - [v0.2.0-alpha.1 方案](docs/plan-v0.2.0-alpha.1.md)
 
