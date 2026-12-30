@@ -20,7 +20,7 @@
 [v0.2.0-alpha.1](verification-v0.2.0-alpha.1.md) 与
 [v0.1.0](verification-v0.1.0.md)。
 
-当前 App 为 `0.7.0-alpha.12`，配套网关为 `0.7.0-alpha.12`。DSH 0.4 的适配过程与实测记录见
+当前 App 为 `0.7.0-alpha.13`，配套网关为 `0.7.0-alpha.13`。DSH 0.4 的适配过程与实测记录见
 [gateway-dsh-0.4.md](../gateway/docs/gateway-dsh-0.4.md)，v0.5 的图形化目录选择、工作区
 编辑、对话选项和图标验证见 [v0.5.0-alpha.1 验证记录](verification-v0.5.0-alpha.1.md)；
 输入区与默认设置调整见 [v0.5.0-alpha.2 验证记录](verification-v0.5.0-alpha.2.md)；
@@ -145,3 +145,5 @@ hdc -t <设备序列号> shell aa start -a EntryAbility -b com.dshharmonyassista
 工作区分组原生拖拽与边界落位见 [v0.7.0-alpha.10 验证记录](verification-v0.7.0-alpha.10.md)。
 每个工作区独立 List 的原生拖拽见 [v0.7.0-alpha.11 验证记录](verification-v0.7.0-alpha.11.md)。
 侧栏渐隐、编辑模式切换与抽屉动画见 [v0.7.0-alpha.12 验证记录](verification-v0.7.0-alpha.12.md)。
+原位淡出淡入、编辑行动画修正、宽屏分栏侧栏收放与窄屏抽屉推拉见
+[v0.7.0-alpha.13 验证记录](verification-v0.7.0-alpha.13.md)。

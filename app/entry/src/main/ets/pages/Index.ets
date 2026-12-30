@@ -150,6 +150,7 @@ struct Index {
   @State searchQuery: string = ''
   @State searching: boolean = false
   @State editMode: boolean = false
+  @State editVisual: boolean = false
   @State selectedSessionIds: string[] = []
   @State selectionBusy: boolean = false
   @State draggingRowKey: string = ''
@@ -364,6 +365,7 @@ struct Index {
   private pressY: number = 0
   private longPressOpenedKey: string = ''
   private longPressClearTimer: number = -1
+  private editVisualTimer: number = -1
   private copyResetTimer: number = -1
   private chatOptionPendingPage: string = ''
   private chatOptionAnchorTapKind: string = ''
@@ -399,6 +401,10 @@ struct Index {
     this.stopStream()
     this.stopApprovalPolling()
     this.clearLongPressTimerOnly()
+    if (this.editVisualTimer >= 0) {
+      clearTimeout(this.editVisualTimer)
+      this.editVisualTimer = -1
+    }
     if (this.longPressClearTimer >= 0) {
       clearTimeout(this.longPressClearTimer)
       this.longPressClearTimer = -1
@@ -2290,6 +2296,7 @@ struct Index {
     this.searching = false
     this.searchQuery = ''
     this.editMode = false
+    this.editVisual = false
     this.selectedSessionIds = []
     this.selectionBusy = false
     this.devices = []
@@ -5188,6 +5195,7 @@ struct Index {
     this.searching = false
     this.searchQuery = ''
     this.editMode = false
+    this.scheduleEditVisual(false)
     this.selectedSessionIds = []
     this.selectionBusy = false
     this.draggingRowKey = ''
@@ -5201,6 +5209,7 @@ struct Index {
     this.closeRowMenu()
     this.clearRowLongPress()
     this.editMode = false
+    this.scheduleEditVisual(false)
     this.selectedSessionIds = []
     this.selectionBusy = false
     this.draggingRowKey = ''
@@ -5233,6 +5242,7 @@ struct Index {
     this.selectionBusy = false
     this.draggingRowKey = ''
     this.editMode = true
+    this.scheduleEditVisual(true)
     try {
       this.getUIContext().getFocusController().clearFocus()
     } catch (e) {
@@ -5246,6 +5256,23 @@ struct Index {
     this.editMode = false
     this.selectedSessionIds = []
     this.draggingRowKey = ''
+    this.scheduleEditVisual(false)
+  }
+
+  private scheduleEditVisual(visible: boolean): void {
+    if (this.editVisualTimer >= 0) {
+      clearTimeout(this.editVisualTimer)
+      this.editVisualTimer = -1
+    }
+    this.editVisualTimer = setTimeout(() => {
+      this.editVisualTimer = -1
+      if (this.editMode !== visible) {
+        return
+      }
+      animateTo({ duration: visible ? 280 : 240, curve: Curve.EaseInOut }, () => {
+        this.editVisual = visible
+      })
+    }, 24)
   }
 
   private sessionSelected(sessionId: string): boolean {
@@ -5620,6 +5647,15 @@ struct Index {
     const maxOffset: number = Math.max(0, this.sidebarScrollContentHeight - this.sidebarScrollViewportHeight)
     this.sidebarCanScrollUp = this.sidebarScrollOffset > 0.5
     this.sidebarCanScrollDown = maxOffset > 0.5 && this.sidebarScrollOffset < maxOffset - 0.5
+  }
+
+  private setSidebarVisible(visible: boolean): void {
+    if (this.showSidebar === visible) {
+      return
+    }
+    animateTo({ duration: 320, curve: Curve.EaseInOut }, () => {
+      this.showSidebar = visible
+    })
   }
 
   private openRowMenu(row: SessionListRow): void {
@@ -6033,8 +6069,16 @@ struct Index {
   build() {
     Stack({ alignContent: Alignment.TopStart }) {
       Row() {
-        if (this.hasToken && this.isWide && this.showSidebar) {
-          this.Sidebar()
+        if (this.hasToken && this.isWide) {
+          Stack({ alignContent: Alignment.TopStart }) {
+            this.Sidebar()
+          }
+          .width(this.showSidebar ? this.currentSidebarWidth() : 0)
+          .height('100%')
+          .translate({ x: this.showSidebar ? 0 : -this.currentSidebarWidth() })
+          .clip(true)
+          .hitTestBehavior(this.showSidebar ? HitTestMode.Default : HitTestMode.None)
+          .accessibilityLevel(this.showSidebar ? 'auto' : 'no-hide-descendants')
         }
         Column() {
           if (this.booting) {
@@ -6051,6 +6095,9 @@ struct Index {
       }
       .width('100%')
       .height('100%')
+      .translate({
+        x: this.hasToken && !this.isWide && this.showSidebar ? SIDEBAR_DEFAULT_WIDTH : 0
+      })
       .backgroundColor(this.pal().chatBg)
 
       if (this.hasToken && this.isWide && this.showSidebar) {
@@ -6064,10 +6111,9 @@ struct Index {
             .height('100%')
             .backgroundColor(this.pal().scrim)
             .opacity(this.showSidebar ? 1 : 0)
-            .animation({ duration: 240, curve: Curve.EaseOut })
             .onClick(() => {
               this.resetSidebarModes()
-              this.showSidebar = false
+              this.setSidebarVisible(false)
             })
           Column() {
             this.Sidebar()
@@ -6075,7 +6121,6 @@ struct Index {
           .width(SIDEBAR_DEFAULT_WIDTH)
           .height('100%')
           .translate({ x: this.showSidebar ? 0 : -SIDEBAR_DEFAULT_WIDTH })
-          .animation({ duration: 260, curve: Curve.EaseOut })
         }
         .width('100%')
         .height('100%')
@@ -6293,7 +6338,7 @@ struct Index {
         .width(42)
         .height(40)
         .onClick(() => {
-          this.showSidebar = !this.showSidebar
+          this.setSidebarVisible(!this.showSidebar)
         })
       Column() {
         Row() {
@@ -6353,7 +6398,7 @@ struct Index {
         .onClick(() => {
           this.newChat()
           if (!this.isWide) {
-            this.showSidebar = false
+            this.setSidebarVisible(false)
           }
         })
     }
@@ -6414,11 +6459,12 @@ struct Index {
       .height(50)
       .padding({ left: 16, right: 8 })
       .alignItems(VerticalAlign.Center)
-      .translate({
-        x: this.editMode || this.searching
-          ? -(this.isWide ? this.currentSidebarWidth() : SIDEBAR_DEFAULT_WIDTH) : 0
+      .opacity(this.editMode || this.searching ? 0 : 1)
+      .animation({
+        duration: this.editMode || this.searching ? 140 : 180,
+        curve: Curve.EaseOut,
+        delay: this.editMode || this.searching ? 0 : 140
       })
-      .animation({ duration: 240, curve: Curve.EaseOut })
       .hitTestBehavior(this.editMode || this.searching ? HitTestMode.None : HitTestMode.Default)
       .enabled(!this.editMode && !this.searching)
       .accessibilityLevel(this.editMode || this.searching ? 'no-hide-descendants' : 'auto')
@@ -6446,10 +6492,12 @@ struct Index {
       .height(50)
       .padding({ left: 16, right: 8 })
       .alignItems(VerticalAlign.Center)
-      .translate({
-        x: this.editMode ? 0 : (this.isWide ? this.currentSidebarWidth() : SIDEBAR_DEFAULT_WIDTH)
+      .opacity(this.editMode ? 1 : 0)
+      .animation({
+        duration: this.editMode ? 180 : 140,
+        curve: Curve.EaseOut,
+        delay: this.editMode ? 140 : 0
       })
-      .animation({ duration: 240, curve: Curve.EaseOut })
       .hitTestBehavior(this.editMode ? HitTestMode.Default : HitTestMode.None)
       .enabled(this.editMode)
       .accessibilityLevel(this.editMode ? 'auto' : 'no-hide-descendants')
@@ -6495,7 +6543,6 @@ struct Index {
     }
     .width('100%')
     .height(50)
-    .clip(true)
   }
 
   @Builder
@@ -6697,37 +6744,18 @@ struct Index {
       .width(24)
       .height(28)
 
-      Stack({ alignContent: Alignment.Center }) {
-        Stack({ alignContent: Alignment.Center }) {
-          if (this.sessionSelected(row.sessionId)) {
-            this.AppIcon('check_circle', 20, 'accent')
-          } else {
-            this.AppIcon('circle', 20, 'muted')
+      Stack({ alignContent: Alignment.Start }) {
+        Row() {
+          if (this.isSessionPinned(row.sessionId)) {
+            Stack({ alignContent: Alignment.Center }) {
+              this.AppIcon('pin_fill', 13, 'secondary')
+            }
+            .width(19)
+            .height(28)
+            .visibility(this.editVisual ? Visibility.Hidden : Visibility.Visible)
           }
-        }
-        .width(24)
-        .height(28)
-        .opacity(this.editMode ? 1 : 0)
-        .scale({ x: this.editMode ? 1 : 0.7, y: this.editMode ? 1 : 0.7 })
-        .animation({
-          duration: 160,
-          curve: Curve.EaseOut,
-          delay: this.editMode ? 120 : 0
-        })
-      }
-      .width(this.editMode ? 24 : 0)
-      .height(28)
-      .margin({ right: this.editMode ? 4 : 0 })
-      .clip(true)
-      .accessibilityLevel('no')
-      .animation({ duration: 220, curve: Curve.EaseOut })
 
-      if (!this.editMode && this.isSessionPinned(row.sessionId)) {
-        this.AppIcon('pin_fill', 13, 'secondary')
-        Blank().width(6)
-      }
-
-      Text(this.sessionTitleForRow(row.sessionId, row.title))
+          Text(this.sessionTitleForRow(row.sessionId, row.title))
         .fontSize(this.fs(15))
         .fontWeight(((this.editMode && this.sessionSelected(row.sessionId)) ||
           (!this.editMode && this.currentPage === 'chat' &&
@@ -6740,7 +6768,6 @@ struct Index {
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .layoutWeight(1)
-        .margin({ left: this.editMode ? 2 : 0 })
         .animation({ duration: 240, curve: Curve.EaseOut })
 
       if (this.isSessionArchived(row.sessionId)) {
@@ -6796,6 +6823,36 @@ struct Index {
       .onAreaChange((oldValue: Area, newValue: Area) => {
         this.rowMenuTops.set(row.key, this.areaGlobalTop(newValue))
       })
+        }
+        .width('100%')
+        .height(32)
+        .alignItems(VerticalAlign.Center)
+        .translate({
+          x: this.editVisual ? (this.isSessionPinned(row.sessionId) ? 9 : 28) : 0
+        })
+        .animation({ duration: 280, curve: Curve.EaseInOut })
+
+        Stack({ alignContent: Alignment.Center }) {
+          if (this.sessionSelected(row.sessionId)) {
+            this.AppIcon('check_circle', 20, 'accent')
+          } else {
+            this.AppIcon('circle', 20, 'muted')
+          }
+        }
+        .width(24)
+        .height(28)
+        .opacity(this.editVisual ? 1 : 0)
+        .scale({ x: this.editVisual ? 1 : 0.8, y: this.editVisual ? 1 : 0.8 })
+        .hitTestBehavior(HitTestMode.None)
+        .accessibilityLevel('no')
+        .animation({
+          duration: this.editVisual ? 160 : 140,
+          curve: Curve.EaseOut,
+          delay: this.editVisual ? 260 : 0
+        })
+      }
+      .layoutWeight(1)
+      .height(32)
     }
     .width('100%')
     .padding({ left: 10 + Math.max(0, row.depth - 1) * 18, right: 6, top: 8, bottom: 8 })
@@ -6864,7 +6921,7 @@ struct Index {
       }
       this.openSession(session)
       if (!this.isWide) {
-        this.showSidebar = false
+        this.setSidebarVisible(false)
       }
     })
   }
@@ -7063,8 +7120,12 @@ struct Index {
         .height(54)
         .border({ width: { top: 1 }, color: this.pal().borderSoft })
         .alignItems(VerticalAlign.Center)
-        .translate({ y: this.editMode ? 0 : 54 })
-        .animation({ duration: 240, curve: Curve.EaseOut })
+        .opacity(this.editMode ? 1 : 0)
+        .animation({
+          duration: this.editMode ? 180 : 140,
+          curve: Curve.EaseOut,
+          delay: this.editMode ? 140 : 0
+        })
         .hitTestBehavior(this.editMode ? HitTestMode.Default : HitTestMode.None)
         .enabled(this.editMode)
         Row() {
@@ -7094,8 +7155,12 @@ struct Index {
         .width('100%')
         .height(54)
         .padding({ left: 16, right: 16, top: 10, bottom: 12 })
-        .translate({ y: this.editMode ? -54 : 0 })
-        .animation({ duration: 240, curve: Curve.EaseOut })
+        .opacity(this.editMode ? 0 : 1)
+        .animation({
+          duration: this.editMode ? 140 : 180,
+          curve: Curve.EaseOut,
+          delay: this.editMode ? 0 : 140
+        })
         .hitTestBehavior(this.editMode ? HitTestMode.None : HitTestMode.Default)
         .enabled(!this.editMode)
         .onClick(() => {
@@ -8878,7 +8943,7 @@ struct Index {
         (this.online ? this.t('在线', 'Online') : this.t('离线', 'Offline'))
     }
     if (kind === 'version') {
-    return '0.7.0-alpha.12'
+    return '0.7.0-alpha.13'
     }
     if (kind === 'models') {
       if (!this.modelsLoaded) {
