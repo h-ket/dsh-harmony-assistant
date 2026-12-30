@@ -9,6 +9,7 @@ import { http } from '@kit.NetworkKit'
 import {
   BootstrapResponse,
   ChatViewItem,
+  ConversationDisplayItem,
   AgentPresetOption,
   ApprovalRequestInfo,
   ConversationOptionsResponse,
@@ -54,6 +55,7 @@ import {
   PreferencesResponse,
   PreferencesSettings,
   PromptImage,
+  QueuedSend,
   SessionActionResponse,
   SessionCreateResponse,
   SessionInfo,
@@ -133,6 +135,11 @@ struct Index {
   @State running: boolean = false
   @State inputText: string = ''
   @State pendingImages: PendingImage[] = []
+  @State queuedSends: QueuedSend[] = []
+  @State editingQueueId: string = ''
+  @State queueEditText: string = ''
+  @State queueBusyId: string = ''
+  @State showScrollToBottom: boolean = false
   @State showSettings: boolean = false
   @State settingsPage: string = 'main'
   @State showLanguagePicker: boolean = false
@@ -2279,6 +2286,11 @@ struct Index {
     this.showReasoning = false
     this.expandedTraceIds = []
     this.running = false
+    this.queuedSends = []
+    this.editingQueueId = ''
+    this.queueEditText = ''
+    this.queueBusyId = ''
+    this.showScrollToBottom = false
     this.activeSessionId = ''
     this.activeSessionTitle = ''
     this.closeSettings()
@@ -3761,6 +3773,9 @@ struct Index {
   }
 
   private newChat(): void {
+    if (this.queueBlocksNavigation()) {
+      return
+    }
     this.stopStream()
     this.resetSidebarModes()
     this.currentPage = 'chat'
@@ -3774,11 +3789,15 @@ struct Index {
     this.inputText = ''
     this.pendingImages = []
     this.errorBanner = ''
+    this.showScrollToBottom = false
     this.localRequestImages.clear()
     this.resetNewChatSelections()
   }
 
   private openSession(session: SessionInfo): void {
+    if (this.queueBlocksNavigation()) {
+      return
+    }
     this.stopStream()
     this.resetSidebarModes()
     this.currentPage = 'chat'
@@ -3792,6 +3811,7 @@ struct Index {
     this.expandedTraceIds = []
     this.running = session.running
     this.errorBanner = ''
+    this.showScrollToBottom = false
     this.localRequestImages.clear()
     this.startStream(session.id)
   }
@@ -3969,6 +3989,7 @@ struct Index {
         this.liveText = ''
         this.liveReasoning = ''
         this.updateSessionMeta(this.activeSessionId, this.activeSessionTitle, false, Date.now())
+        this.maybeDrainQueue()
       } else {
         this.updateSessionMeta(this.activeSessionId, this.activeSessionTitle, true, Date.now())
       }
@@ -4016,6 +4037,9 @@ struct Index {
     this.messages = incoming.concat(pending)
     this.updateSessionMeta(this.activeSessionId, this.activeSessionTitle, this.running, Date.now())
     this.scrollToBottom()
+    if (!this.running) {
+      this.maybeDrainQueue()
+    }
   }
 
   private applyItem(item: StreamItem): void {
@@ -4065,16 +4089,28 @@ struct Index {
     }, 40)
   }
 
-  private async sendMessage(delivery: string = 'queue'): Promise<void> {
+  private async sendMessage(): Promise<void> {
     const text: string = this.inputText.trim()
     if ((text.length === 0 && this.pendingImages.length === 0) || this.loading) {
       return
     }
-    const alreadyRunning: boolean = this.running
-    const mode: string = alreadyRunning && delivery === 'steer' ? 'steer' : 'queue'
-    if (alreadyRunning && this.activeSessionId.length === 0) {
+    if (this.running) {
+      this.enqueueDraft()
       return
     }
+    if (this.queuedSends.length > 0) {
+      if (this.editingQueueId.length > 0) {
+        promptAction.showToast({
+          message: this.t('请先保存正在编辑的排队消息', 'Save the queued message being edited first'),
+          duration: 2000
+        })
+        return
+      }
+      this.maybeDrainQueue()
+      return
+    }
+    const alreadyRunning: boolean = false
+    const mode: string = 'queue'
     // On the tablet's windowing mode the IME can pan/resize the page while
     // the first bubbles of a brand-new chat are being laid out. Dismissing the
     // keyboard on send gives the answer the full window and is the expected
@@ -4187,6 +4223,221 @@ struct Index {
         this.pendingImages = images
       }
       this.localRequestImages.delete(requestId)
+    }
+  }
+
+  private enqueueDraft(): void {
+    const text: string = this.inputText.trim()
+    if (text.length === 0 && this.pendingImages.length === 0) {
+      return
+    }
+    if (!this.running || this.loading || this.activeSessionId.length === 0) {
+      return
+    }
+    const item: QueuedSend = {
+      id: 'queued-' + Date.now() + '-' + Math.floor(Math.random() * 1000000),
+      sessionId: this.activeSessionId,
+      text: text,
+      images: this.pendingImages.slice()
+    }
+    this.queuedSends = this.queuedSends.concat([item])
+    this.inputText = ''
+    this.pendingImages = []
+    this.errorBanner = ''
+    this.maybeDrainQueue()
+  }
+
+  private beginQueueEdit(item: QueuedSend): void {
+    if (this.queueBusyId.length > 0) {
+      return
+    }
+    this.editingQueueId = item.id
+    this.queueEditText = item.text
+  }
+
+  private cancelQueueEdit(): void {
+    this.editingQueueId = ''
+    this.queueEditText = ''
+    this.maybeDrainQueue()
+  }
+
+  private saveQueueEdit(): void {
+    const id: string = this.editingQueueId
+    if (id.length === 0) {
+      return
+    }
+    const text: string = this.queueEditText.trim()
+    let found: boolean = false
+    let imagesCount: number = 0
+    const next: QueuedSend[] = []
+    for (let i: number = 0; i < this.queuedSends.length; i++) {
+      const item: QueuedSend = this.queuedSends[i]
+      if (item.id === id) {
+        found = true
+        imagesCount = item.images.length
+        next.push({ id: item.id, sessionId: item.sessionId, text: text, images: item.images })
+      } else {
+        next.push(item)
+      }
+    }
+    if (!found) {
+      this.editingQueueId = ''
+      this.queueEditText = ''
+      return
+    }
+    if (text.length === 0 && imagesCount === 0) {
+      promptAction.showToast({
+        message: this.t('排队消息不能为空；可直接删除这一条', 'A queued message cannot be empty; delete it instead'),
+        duration: 2000
+      })
+      return
+    }
+    this.queuedSends = next
+    this.editingQueueId = ''
+    this.queueEditText = ''
+    this.maybeDrainQueue()
+  }
+
+  private removeQueuedSend(id: string): void {
+    if (this.queueBusyId.length > 0) {
+      return
+    }
+    const next: QueuedSend[] = []
+    for (let i: number = 0; i < this.queuedSends.length; i++) {
+      if (this.queuedSends[i].id !== id) {
+        next.push(this.queuedSends[i])
+      }
+    }
+    this.queuedSends = next
+    if (this.editingQueueId === id) {
+      this.editingQueueId = ''
+      this.queueEditText = ''
+    }
+    this.maybeDrainQueue()
+  }
+
+  private maybeDrainQueue(): void {
+    if (this.running || this.loading || this.queueBusyId.length > 0 ||
+      this.editingQueueId.length > 0 || this.queuedSends.length === 0 ||
+      this.client === null || this.currentPage !== 'chat') {
+      return
+    }
+    const first: QueuedSend = this.queuedSends[0]
+    if (first.sessionId !== this.activeSessionId) {
+      return
+    }
+    this.dispatchQueuedSend(first.id, false)
+  }
+
+  private queueBlocksNavigation(): boolean {
+    if (this.queuedSends.length === 0) {
+      return false
+    }
+    promptAction.showToast({
+      message: this.t('请先发送或删除排队消息', 'Send or delete queued messages first'),
+      duration: 2000
+    })
+    return true
+  }
+
+  private steerQueuedSend(id: string): void {
+    if (this.editingQueueId.length > 0) {
+      return
+    }
+    this.dispatchQueuedSend(id, true)
+  }
+
+  private async dispatchQueuedSend(id: string, steer: boolean): Promise<void> {
+    const client: GatewayClient | null = this.client
+    if (client === null || this.queueBusyId.length > 0 || this.loading) {
+      return
+    }
+    let target: QueuedSend | null = null
+    for (let i: number = 0; i < this.queuedSends.length; i++) {
+      if (this.queuedSends[i].id === id) {
+        target = this.queuedSends[i]
+        break
+      }
+    }
+    if (target === null || target.sessionId !== this.activeSessionId ||
+      this.currentPage !== 'chat' || this.editingQueueId === target.id) {
+      return
+    }
+    const item: QueuedSend = target
+    const mode: string = steer && this.running ? 'steer' : 'queue'
+    const wasRunning: boolean = this.running
+    this.queueBusyId = item.id
+    this.errorBanner = ''
+    const requestId: string = 'req-' + Date.now() + '-' + Math.floor(Math.random() * 1000000)
+    const localMessage: ChatViewItem = {
+      id: 'local:' + requestId,
+      kind: 'user',
+      text: item.text,
+      time: Date.now(),
+      local: true,
+      requestId: requestId,
+      localDelivery: mode === 'steer' ? 'steer' : '',
+      imageUris: item.images.map((img: PendingImage): string => img.uri),
+      imageCount: item.images.length,
+      toolName: '',
+      toolStatus: '',
+      toolArguments: '',
+      toolOutput: '',
+      noticeLevel: 'info'
+    }
+    if (item.images.length > 0) {
+      this.localRequestImages.set(requestId, item.images)
+    }
+    this.messages = this.messages.concat([localMessage])
+    if (!wasRunning) {
+      this.running = true
+    }
+    this.scrollToBottom(true)
+
+    const payloadImages: PromptImage[] = []
+    for (let i: number = 0; i < item.images.length; i++) {
+      payloadImages.push({
+        mediaType: item.images[i].mediaType,
+        data: item.images[i].data,
+        name: item.images[i].name
+      })
+    }
+    let sent: boolean = false
+    try {
+      await client.sendPrompt(item.sessionId, requestId, item.text, payloadImages,
+        this.deviceTimeZone(), mode)
+      sent = true
+    } catch (e) {
+      this.errorBanner = this.t('发送失败：', 'Send failed: ') + (e as Error).message
+    }
+    if (sent) {
+      const next: QueuedSend[] = []
+      for (let i: number = 0; i < this.queuedSends.length; i++) {
+        if (this.queuedSends[i].id !== item.id) {
+          next.push(this.queuedSends[i])
+        }
+      }
+      this.queuedSends = next
+      if (this.editingQueueId === item.id) {
+        this.editingQueueId = ''
+        this.queueEditText = ''
+      }
+    } else {
+      const restored: ChatViewItem[] = []
+      for (let i: number = 0; i < this.messages.length; i++) {
+        if (this.messages[i].id !== localMessage.id) {
+          restored.push(this.messages[i])
+        }
+      }
+      this.messages = restored
+      this.localRequestImages.delete(requestId)
+      if (!wasRunning) {
+        this.running = false
+      }
+    }
+    this.queueBusyId = ''
+    if (sent) {
+      this.maybeDrainQueue()
     }
   }
 
@@ -4521,37 +4772,103 @@ struct Index {
       message.noticeLevel + ':' + message.imageCount
   }
 
+  private conversationDisplayItems(): ConversationDisplayItem[] {
+    const messages: ChatViewItem[] = this.messages
+    const result: ConversationDisplayItem[] = []
+    let index: number = 0
+    while (index < messages.length) {
+      const message: ChatViewItem = messages[index]
+      if (message.kind === 'tool') {
+        let runEnd: number = index
+        while (runEnd + 1 < messages.length && messages[runEnd + 1].kind === 'tool') {
+          runEnd++
+        }
+        const next: ChatViewItem | undefined = runEnd + 1 < messages.length ? messages[runEnd + 1] : undefined
+        if (next !== undefined && next.kind === 'assistant') {
+          const tools: ChatViewItem[] = []
+          let startTime: number = 0
+          let displayKey: string = 'process:' + message.id + ':' + next.time
+          for (let i: number = index; i <= runEnd; i++) {
+            tools.push(messages[i])
+            displayKey += ':' + this.messageRenderKey(messages[i])
+          }
+          for (let i: number = index - 1; i >= 0; i--) {
+            if (messages[i].kind === 'user') {
+              startTime = messages[i].time
+              break
+            }
+          }
+          displayKey += ':' + startTime
+          result.push({
+            id: 'process:' + message.id,
+            renderKey: displayKey,
+            kind: 'process',
+            message: message,
+            tools: tools,
+            startTime: startTime,
+            endTime: next.time
+          })
+          index = runEnd + 1
+          continue
+        }
+      }
+      result.push({
+        id: message.id,
+        renderKey: this.messageRenderKey(message),
+        kind: message.kind,
+        message: message,
+        tools: [],
+        startTime: 0,
+        endTime: 0
+      })
+      index++
+    }
+    return result
+  }
+
+  private processSummaryLabel(startTime: number, endTime: number): string {
+    const elapsed: number = startTime > 0 && endTime > startTime
+      ? Math.round((endTime - startTime) / 1000) : 0
+    if (elapsed <= 0) {
+      return this.t('已完成', 'Completed')
+    }
+    const hours: number = Math.floor(elapsed / 3600)
+    const minutes: number = Math.floor((elapsed % 3600) / 60)
+    const seconds: number = elapsed % 60
+    if (hours > 0) {
+      return this.t('已完成，用时 {h} 小时 {m} 分', 'Completed in {h}h {m}m')
+        .replace('{h}', hours.toString()).replace('{m}', minutes.toString())
+    }
+    if (minutes > 0) {
+      return this.t('已完成，用时 {m} 分 {s} 秒', 'Completed in {m}m {s}s')
+        .replace('{m}', minutes.toString()).replace('{s}', seconds.toString())
+    }
+    return this.t('已完成，用时 {s} 秒', 'Completed in {s}s').replace('{s}', seconds.toString())
+  }
+
+  private conversationListCount(): number {
+    let count: number = this.conversationDisplayItems().length
+    if (this.running || this.liveText.length > 0 || this.liveReasoning.length > 0) {
+      count++
+    }
+    count += this.activeApprovals().length
+    return count
+  }
+
+  private scrollConversationToBottom(): void {
+    this.showScrollToBottom = false
+    try {
+      this.scroller.scrollEdge(Edge.Bottom)
+    } catch (e) {
+    }
+  }
+
   private hasDraft(): boolean {
     return this.inputText.trim().length > 0 || this.pendingImages.length > 0
   }
 
   private canSend(): boolean {
     return !this.running && this.hasDraft()
-  }
-
-  private chooseRunningSendMode(): void {
-    if (!this.running || !this.hasDraft() || this.loading) {
-      return
-    }
-    AlertDialog.show({
-      title: this.t('DSH 正在回答，如何发送？', 'DSH is answering. How should this be sent?'),
-      message: this.t('排队发送：等当前回答结束后再发送。\n插话发送：把这条消息加入当前回答，让 DSH 调整后续处理。',
-        'Queue: send after the current answer finishes.\nSteer: add this message to the running turn so DSH can adjust what it does next.'),
-      autoCancel: true,
-      alignment: DialogAlignment.Center,
-      primaryButton: {
-        value: this.t('排队发送', 'Queue'),
-        action: () => {
-          this.sendMessage('queue')
-        }
-      },
-      secondaryButton: {
-        value: this.t('插话发送', 'Steer'),
-        action: () => {
-          this.sendMessage('steer')
-        }
-      }
-    })
   }
 
   private iconRes(name: string): Resource {
@@ -5023,6 +5340,17 @@ struct Index {
     }
     return row.key + ':' + this.sessionGroupMode + ':' +
       (this.isWorkspaceGroupExpanded(row.key, collapsed) ? '1' : '0')
+  }
+
+  private sessionGroupRenderKey(group: SessionListGroup): string {
+    let key: string = group.key + ':' + this.sessionGroupMode + ':' +
+      (group.header !== null ? group.header.title : '')
+    for (let i: number = 0; i < group.sessions.length; i++) {
+      const row: SessionListRow = group.sessions[i]
+      key += ':' + row.key + ':' + row.title + ':' + (row.running ? '1' : '0') +
+        ':' + (row.archived ? '1' : '0') + ':' + (row.pinned ? '1' : '0')
+    }
+    return key
   }
 
   private viewOptionSelected(kind: string, value: string): boolean {
@@ -7033,7 +7361,7 @@ struct Index {
                 }
               }
               .width('100%')
-            }, (group: SessionListGroup): string => group.key + ':' + this.sessionGroupMode)
+            }, (group: SessionListGroup): string => this.sessionGroupRenderKey(group))
             }
             .width('100%')
             .padding({
@@ -7188,28 +7516,52 @@ struct Index {
         .justifyContent(FlexAlign.Center)
         .alignItems(HorizontalAlign.Center)
       } else {
-        List({ scroller: this.scroller, space: 18 }) {
-          ForEach(this.messages, (message: ChatViewItem) => {
-            ListItem() {
-              this.MessageBubble(message)
+        Stack({ alignContent: Alignment.BottomEnd }) {
+          List({ scroller: this.scroller, space: 18 }) {
+            ForEach(this.conversationDisplayItems(), (item: ConversationDisplayItem) => {
+              ListItem() {
+                this.ConversationItem(item)
+              }
+            }, (item: ConversationDisplayItem) => item.renderKey)
+            if (this.running || this.liveText.length > 0 || this.liveReasoning.length > 0) {
+              ListItem() {
+                this.LiveBubble()
+              }
             }
-          }, (message: ChatViewItem) => this.messageRenderKey(message))
-          if (this.running || this.liveText.length > 0 || this.liveReasoning.length > 0) {
-            ListItem() {
-              this.LiveBubble()
-            }
+            ForEach(this.activeApprovals(), (approval: ApprovalRequestInfo) => {
+              ListItem() {
+                this.ApprovalCard(approval)
+              }
+            }, (approval: ApprovalRequestInfo) => 'approval-' + this.approvalId(approval))
           }
-          ForEach(this.activeApprovals(), (approval: ApprovalRequestInfo) => {
-            ListItem() {
-              this.ApprovalCard(approval)
+          .width('100%')
+          .height('100%')
+          .padding({ left: 16, right: 16, top: 10, bottom: 8 })
+          .scrollBar(BarState.Off)
+          .edgeEffect(EdgeEffect.Spring)
+          .onScrollIndex((start: number, end: number) => {
+            const count: number = this.conversationListCount()
+            this.showScrollToBottom = count > 0 && end >= 0 && end < count - 1
+          })
+          if (this.showScrollToBottom) {
+            Stack({ alignContent: Alignment.Center }) {
+              this.AppIcon('chevron_down', 18, 'secondary')
             }
-          }, (approval: ApprovalRequestInfo) => 'approval-' + this.approvalId(approval))
+            .width(36)
+            .height(36)
+            .backgroundColor(this.pal().card)
+            .borderRadius(18)
+            .border({ width: 1, color: this.pal().borderSoft })
+            .shadow({ radius: 12, color: this.pal().shadow, offsetY: 2 })
+            .margin({ right: 16, bottom: 14 })
+            .accessibilityText(this.t('滚动到底部', 'Scroll to bottom'))
+            .onClick(() => {
+              this.scrollConversationToBottom()
+            })
+          }
         }
         .width('100%')
         .layoutWeight(1)
-        .padding({ left: 16, right: 16, top: 10, bottom: 8 })
-        .scrollBar(BarState.Off)
-        .edgeEffect(EdgeEffect.Spring)
       }
       this.Composer()
     }
@@ -7316,6 +7668,60 @@ struct Index {
     .width('100%')
     .constraintSize({ maxWidth: CONTENT_MAX_WIDTH })
     .alignItems(HorizontalAlign.Start)
+  }
+
+  @Builder
+  ProcessGroup(item: ConversationDisplayItem) {
+    Column() {
+      Row({ space: 4 }) {
+        Text(this.processSummaryLabel(item.startTime, item.endTime))
+          .fontSize(this.fs(13))
+          .fontWeight(FontWeight.Medium)
+          .fontColor(this.pal().textSecondary)
+        Stack({ alignContent: Alignment.Center }) {
+          this.AppIcon('chevron_down', 14, 'secondary')
+        }
+        .width(18)
+        .height(22)
+        .rotate({ angle: this.traceExpanded(item.id) ? 180 : 0 })
+      }
+      .width('100%')
+      .padding({ top: 4, bottom: 4 })
+      .alignItems(VerticalAlign.Center)
+      .onClick(() => {
+        this.toggleTrace(item.id)
+      })
+      if (this.traceExpanded(item.id)) {
+        Column() {
+          ForEach(item.tools, (tool: ChatViewItem) => {
+            this.ToolTraceRow(tool)
+          }, (tool: ChatViewItem) => this.messageRenderKey(tool))
+        }
+        .width('100%')
+        .alignItems(HorizontalAlign.Start)
+        .padding({ top: 2 })
+      }
+      Divider()
+        .strokeWidth(1)
+        .color(this.pal().borderSoft)
+        .margin({ top: 4 })
+    }
+    .width('100%')
+    .constraintSize({ maxWidth: CONTENT_MAX_WIDTH })
+    .alignItems(HorizontalAlign.Start)
+  }
+
+  @Builder
+  ConversationItem(item: ConversationDisplayItem) {
+    if (item.kind === 'process') {
+      Row() {
+        this.ProcessGroup(item)
+      }
+      .width('100%')
+      .justifyContent(FlexAlign.Center)
+    } else {
+      this.MessageBubble(item.message)
+    }
   }
 
   @Builder
@@ -7766,8 +8172,141 @@ struct Index {
   }
 
   @Builder
+  QueueTray() {
+    if (this.queuedSends.length > 0) {
+      Scroll() {
+        Column({ space: 6 }) {
+          ForEach(this.queuedSends, (item: QueuedSend) => {
+            Column() {
+              if (this.editingQueueId === item.id) {
+                Row({ space: 4 }) {
+                  Column() {
+                    TextInput({ text: this.queueEditText, placeholder: this.t('编辑排队消息…', 'Edit queued message…') })
+                      .width('100%')
+                      .height(36)
+                      .fontSize(this.fs(14))
+                      .fontColor(this.pal().text)
+                      .placeholderColor(this.pal().textMuted)
+                      .backgroundColor('#00000000')
+                      .padding({ left: 0, right: 0, top: 0, bottom: 0 })
+                      .onChange((value: string) => {
+                        this.queueEditText = value
+                      })
+                    if (item.images.length > 0) {
+                      Text(this.t('图片 × ', 'Images × ') + item.images.length)
+                        .fontSize(this.fs(11))
+                        .fontColor(this.pal().textMuted)
+                        .margin({ top: 2 })
+                    }
+                  }
+                  .layoutWeight(1)
+                  .alignItems(HorizontalAlign.Start)
+                  Stack({ alignContent: Alignment.Center }) {
+                    this.AppIcon('check', 16, 'accent')
+                  }
+                  .width(32)
+                  .height(32)
+                  .accessibilityText(this.t('保存排队消息', 'Save queued message'))
+                  .enabled(this.queueBusyId.length === 0)
+                  .onClick(() => {
+                    this.saveQueueEdit()
+                  })
+                  Stack({ alignContent: Alignment.Center }) {
+                    this.AppIcon('close', 16, 'secondary')
+                  }
+                  .width(32)
+                  .height(32)
+                  .accessibilityText(this.t('取消编辑', 'Cancel editing'))
+                  .enabled(this.queueBusyId.length === 0)
+                  .onClick(() => {
+                    this.cancelQueueEdit()
+                  })
+                }
+                .width('100%')
+                .alignItems(VerticalAlign.Center)
+              } else {
+                Row({ space: 2 }) {
+                  Column() {
+                    Text(item.text.length > 0 ? item.text : this.t('图片消息', 'Image message'))
+                      .fontSize(this.fs(14))
+                      .fontColor(this.pal().text)
+                      .maxLines(2)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                      .width('100%')
+                    if (item.images.length > 0) {
+                      Text(this.t('图片 × ', 'Images × ') + item.images.length)
+                        .fontSize(this.fs(11))
+                        .fontColor(this.pal().textMuted)
+                        .margin({ top: 2 })
+                    }
+                  }
+                  .layoutWeight(1)
+                  .alignItems(HorizontalAlign.Start)
+                  .padding({ left: 4, right: 4 })
+                  if (this.queueBusyId === item.id) {
+                    LoadingProgress()
+                      .width(18)
+                      .height(18)
+                      .color(this.pal().accent)
+                      .margin({ left: 8, right: 8 })
+                  } else {
+                    Stack({ alignContent: Alignment.Center }) {
+                      this.AppIcon('edit', 16, 'secondary')
+                    }
+                    .width(32)
+                    .height(32)
+                    .accessibilityText(this.t('编辑排队消息', 'Edit queued message'))
+                    .enabled(this.editingQueueId.length === 0 && this.queueBusyId.length === 0)
+                    .onClick(() => {
+                      this.beginQueueEdit(item)
+                    })
+                    Stack({ alignContent: Alignment.Center }) {
+                      this.AppIcon('trash', 16, 'secondary')
+                    }
+                    .width(32)
+                    .height(32)
+                    .accessibilityText(this.t('删除排队消息', 'Delete queued message'))
+                    .enabled(this.editingQueueId.length === 0 && this.queueBusyId.length === 0)
+                    .onClick(() => {
+                      this.removeQueuedSend(item.id)
+                    })
+                    Stack({ alignContent: Alignment.Center }) {
+                      this.AppIcon('send', 16, 'accent')
+                    }
+                    .width(32)
+                    .height(32)
+                    .accessibilityText(this.t('插话发送', 'Send now'))
+                    .enabled(this.editingQueueId.length === 0 && this.queueBusyId.length === 0)
+                    .onClick(() => {
+                      this.steerQueuedSend(item.id)
+                    })
+                  }
+                }
+                .width('100%')
+                .alignItems(VerticalAlign.Center)
+              }
+            }
+            .width('100%')
+            .padding({ left: 12, right: 4, top: 6, bottom: 6 })
+            .backgroundColor(this.pal().card)
+            .borderRadius(16)
+            .border({ width: 1, color: this.pal().borderSoft })
+          }, (item: QueuedSend) => item.id + ':' + item.text + ':' + item.images.length)
+        }
+        .width('100%')
+      }
+      .width('100%')
+      .constraintSize({ maxWidth: CONTENT_MAX_WIDTH, maxHeight: 168 })
+      .scrollable(ScrollDirection.Vertical)
+      .scrollBar(BarState.Off)
+      .margin({ bottom: 6 })
+    }
+  }
+
+  @Builder
   Composer() {
     Column() {
+      this.QueueTray()
       Column() {
         if (this.pendingImages.length > 0) {
           Scroll() {
@@ -7828,30 +8367,26 @@ struct Index {
           Blank()
           this.OptionEntry('model', 16)
           if (this.running) {
-            if (this.hasDraft()) {
-              Stack({ alignContent: Alignment.Center }) {
-                this.AppIcon('send', 20, 'primary')
-              }
-              .width(38)
-              .height(38)
-              .backgroundColor(this.pal().surfaceSoft)
-              .borderRadius(19)
-              .border({ width: 1, color: this.pal().border })
-              .margin({ left: 2 })
-              .onClick(() => {
-                this.chooseRunningSendMode()
-              })
-            }
             Stack({ alignContent: Alignment.Center }) {
-              this.AppIcon('stop', 14, 'onAccent')
+              if (this.hasDraft()) {
+                this.AppIcon('send', 20, 'onAccent')
+              } else {
+                this.AppIcon('stop', 14, 'onAccent')
+              }
             }
             .width(38)
             .height(38)
             .backgroundColor(this.pal().accent)
             .borderRadius(19)
+            .accessibilityText(this.hasDraft() ? this.t('加入排队', 'Add to queue') :
+              this.t('停止生成', 'Stop generating'))
             .margin({ left: 2 })
             .onClick(() => {
-              this.stopGeneration()
+              if (this.hasDraft()) {
+                this.enqueueDraft()
+              } else {
+                this.stopGeneration()
+              }
             })
           } else {
             Stack({ alignContent: Alignment.Center }) {
@@ -8924,7 +9459,7 @@ struct Index {
         (this.online ? this.t('在线', 'Online') : this.t('离线', 'Offline'))
     }
     if (kind === 'version') {
-    return '0.7.0-alpha.14'
+    return '0.7.0-alpha.15'
     }
     if (kind === 'models') {
       if (!this.modelsLoaded) {
@@ -9084,90 +9619,93 @@ struct Index {
   ApprovalCard(approval: ApprovalRequestInfo) {
     Row() {
       Column() {
-        Text(this.t('审批请求', 'Approval request'))
-          .fontSize(this.fs(15))
-          .fontWeight(FontWeight.Medium)
-          .fontColor(this.pal().text)
-          .width('100%')
-        Text(this.t('DSH 请求运行以下工具调用：', 'DSH requests to run this tool call:'))
-          .fontSize(this.fs(12))
-          .lineHeight(this.fs(18))
-          .fontColor(this.pal().textMuted)
-          .width('100%')
-          .margin({ top: 6 })
-        Text(this.approvalTool(approval))
-          .fontSize(this.fs(16))
-          .fontWeight(FontWeight.Medium)
-          .fontColor(this.pal().text)
-          .width('100%')
-          .margin({ top: 4 })
-        if (this.approvalReason(approval).length > 0) {
-          Text(this.approvalReason(approval))
-            .fontSize(this.fs(12))
-            .lineHeight(this.fs(18))
-            .fontColor(this.pal().textSecondary)
-            .width('100%')
-            .maxLines(6)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .padding({ left: 10, right: 10, top: 8, bottom: 8 })
-            .backgroundColor(this.pal().surfaceSoft)
-            .borderRadius(10)
-            .margin({ top: 10 })
-        }
-        Text(this.t('“允许一次”仅对本次调用生效；“拒绝”后不会执行。',
-          'Allow once applies to this call only; Reject prevents it.'))
-          .fontSize(this.fs(12))
-          .lineHeight(this.fs(18))
-          .fontColor(this.pal().textMuted)
-          .width('100%')
-          .margin({ top: 12 })
-        if (this.approvalError.length > 0 && this.approvalErrorId === this.approvalId(approval)) {
-          Text(this.approvalError)
-            .fontSize(this.fs(12))
-            .lineHeight(this.fs(18))
-            .fontColor(this.pal().danger)
-            .width('100%')
-            .margin({ top: 8 })
-        }
-        Row({ space: 10 }) {
-          Stack({ alignContent: Alignment.Center }) {
-            Text(this.t('拒绝', 'Reject'))
-              .fontSize(this.fs(14))
-              .fontColor(this.pal().textSecondary)
-          }
-          .layoutWeight(1)
-          .height(44)
-          .borderRadius(22)
-          .backgroundColor(this.pal().surfaceSoft)
-          .enabled(this.approvalBusyId.length === 0)
-          .onClick(() => {
-            this.decideApproval(this.approvalId(approval), 'rejected')
-          })
-          Stack({ alignContent: Alignment.Center }) {
-            Text(this.approvalBusyId === this.approvalId(approval) ?
-              this.t('提交中…', 'Submitting…') : this.t('允许一次', 'Allow once'))
-              .fontSize(this.fs(14))
-              .fontWeight(FontWeight.Medium)
-              .fontColor(this.pal().onAccent)
-          }
-          .layoutWeight(1)
-          .height(44)
-          .borderRadius(22)
-          .backgroundColor(this.approvalBusyId.length > 0 ? this.pal().textMuted : this.pal().accent)
-          .enabled(this.approvalBusyId.length === 0)
-          .onClick(() => {
-            this.decideApproval(this.approvalId(approval), 'allowed-once')
-          })
+        Row({ space: 8 }) {
+          Circle({ width: 7, height: 7 })
+            .fill(this.pal().warning)
+          Text(this.t('等待审批', 'Waiting for approval'))
+            .fontSize(this.fs(13))
+            .fontWeight(FontWeight.Bold)
+            .fontColor(this.pal().warning)
         }
         .width('100%')
-        .margin({ top: 16 })
+        .padding({ left: 16, right: 16, top: 12, bottom: 10 })
+        .backgroundColor(this.pal().warningSoft)
+        .alignItems(VerticalAlign.Center)
+        Column() {
+          Text(this.approvalTool(approval))
+            .fontSize(this.fs(16))
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.pal().text)
+            .width('100%')
+          if (this.approvalReason(approval).length > 0) {
+            Text(this.approvalReason(approval))
+              .fontSize(this.fs(14))
+              .lineHeight(this.fs(22))
+              .fontColor(this.pal().textSecondary)
+              .width('100%')
+              .maxLines(6)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .margin({ top: 6 })
+          }
+          Text(this.t('“允许一次”仅对本次调用生效；“拒绝”后不会执行。',
+            'Allow once applies to this call only; Reject prevents it.'))
+            .fontSize(this.fs(12))
+            .lineHeight(this.fs(18))
+            .fontColor(this.pal().textMuted)
+            .width('100%')
+            .margin({ top: 10 })
+          if (this.approvalError.length > 0 && this.approvalErrorId === this.approvalId(approval)) {
+            Text(this.approvalError)
+              .fontSize(this.fs(12))
+              .lineHeight(this.fs(18))
+              .fontColor(this.pal().danger)
+              .width('100%')
+              .margin({ top: 8 })
+          }
+          Row({ space: 8 }) {
+            Stack({ alignContent: Alignment.Center }) {
+              Text(this.t('拒绝', 'Reject'))
+                .fontSize(this.fs(14))
+                .fontColor(this.pal().text)
+            }
+            .height(40)
+            .padding({ left: 16, right: 16 })
+            .borderRadius(12)
+            .backgroundColor(this.pal().surfaceSoft)
+            .border({ width: 1, color: this.pal().borderSoft })
+            .enabled(this.approvalBusyId.length === 0)
+            .onClick(() => {
+              this.decideApproval(this.approvalId(approval), 'rejected')
+            })
+            Stack({ alignContent: Alignment.Center }) {
+              Text(this.approvalBusyId === this.approvalId(approval) ?
+                this.t('提交中…', 'Submitting…') : this.t('允许一次', 'Allow once'))
+                .fontSize(this.fs(14))
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.pal().chatBg)
+            }
+            .height(40)
+            .padding({ left: 16, right: 16 })
+            .borderRadius(12)
+            .backgroundColor(this.approvalBusyId.length > 0 ? this.pal().textMuted : this.pal().text)
+            .enabled(this.approvalBusyId.length === 0)
+            .onClick(() => {
+              this.decideApproval(this.approvalId(approval), 'allowed-once')
+            })
+          }
+          .width('100%')
+          .justifyContent(FlexAlign.End)
+          .margin({ top: 14 })
+        }
+        .alignItems(HorizontalAlign.Start)
+        .width('100%')
+        .padding({ left: 16, right: 16, top: 14, bottom: 14 })
       }
-      .alignItems(HorizontalAlign.Start)
       .width('100%')
       .constraintSize({ maxWidth: CONTENT_MAX_WIDTH })
-      .padding({ left: 16, right: 16, top: 14, bottom: 14 })
       .backgroundColor(this.pal().card)
       .borderRadius(18)
+      .clip(true)
       .border({ width: 1, color: this.pal().borderSoft })
     }
     .width('100%')

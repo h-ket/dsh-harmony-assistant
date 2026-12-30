@@ -410,6 +410,27 @@ export interface ChatViewItem {
   noticeLevel: string
 }
 
+// One locally held follow-up while DSH is running. Queue items never leave the
+// device until they are sent; this keeps edit/delete/steer available.
+export interface QueuedSend {
+  id: string
+  sessionId: string
+  text: string
+  images: PendingImage[]
+}
+
+// One row in the conversation list. Completed consecutive tool items collapse
+// into a single process row; ordinary messages keep their original shape.
+export interface ConversationDisplayItem {
+  id: string
+  renderKey: string
+  kind: string
+  message: ChatViewItem
+  tools: ChatViewItem[]
+  startTime: number
+  endTime: number
+}
+
 export function toChatViewItem(item: StreamItem): ChatViewItem {
   const kind: string = item.kind ? item.kind : 'notice'
   const uris: string[] = []
